@@ -6,9 +6,8 @@ from collections.abc import Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
 
-from loom import store
-from loom.config import CONFIG
-from loom.vocabulary import EventKind, EventSource, LoggedEvent, TaskId
+from loom import config, store
+from loom.vocabulary import AckEvent, DidEvent, EventSource, LoggedEvent, Slot, TaskId
 from loom.web import request_fields, responses
 from loom.web.web_vocabulary import FormError, Request, Response
 
@@ -19,16 +18,7 @@ def handleAckTask(request: Request) -> Response:
     task = request_fields.findRecord(area_store.loadTasks(), TaskId(request.match.group('id')), 'task')
 
     area_store.appendEvent(
-        LoggedEvent(
-            id=store.generateEventId(),
-            kind=EventKind.ACK,
-            at=datetime.now(UTC),
-            start=None,
-            end=None,
-            note='',
-            task=task.id,
-            source=EventSource.MANUAL,
-        ),
+        AckEvent(id=store.generateEventId(), written_at=datetime.now(UTC), task=task.id),
     )
     return responses.buildReturnRedirect(request, area)
 
@@ -41,19 +31,18 @@ def handleLogEvent(request: Request) -> Response:
     area = request_fields.readArea(request)
     area_store = store.openStore(area)
 
-    start, end = _readFormInterval(request.form)
+    interval = _readFormInterval(request.form)
     raw_task = request.form.get('task', '')
     task = TaskId(raw_task) if raw_task else None
     if task is not None and task not in area_store.loadTasks():
         raise FormError(f'task {task} does not exist')
 
     area_store.appendEvent(
-        LoggedEvent(
+        DidEvent(
             id=store.generateEventId(),
-            kind=EventKind.DID,
-            at=datetime.now(UTC),
-            start=start,
-            end=end,
+            written_at=datetime.now(UTC),
+            start=interval.start,
+            end=interval.end,
             note=request_fields.readFormText(request.form, 'note'),
             task=task,
             source=EventSource.MANUAL,
@@ -62,9 +51,8 @@ def handleLogEvent(request: Request) -> Response:
     return responses.buildReturnRedirect(request, area)
 
 
-def _readFormInterval(form: Mapping[str, str]) -> tuple[datetime, datetime]:
-    """Read the start and the end of the form as a (start, end) pair in UTC.
-
+def _readFormInterval(form: Mapping[str, str]) -> Slot:
+    """
     Raises:
         FormError: a field is absent or malformed, or the end isn't after the start.
     """
@@ -74,10 +62,11 @@ def _readFormInterval(form: Mapping[str, str]) -> tuple[datetime, datetime]:
     if end_clock <= start_clock:
         raise FormError('the end time must be after the start time')
 
-    timezone = CONFIG.timezone
-    start = datetime.combine(day, start_clock, tzinfo=timezone).astimezone(UTC)
-    end = datetime.combine(day, end_clock, tzinfo=timezone).astimezone(UTC)
-    return start, end
+    timezone = config.CONFIG.timezone
+    return Slot(
+        start=datetime.combine(day, start_clock, tzinfo=timezone).astimezone(UTC),
+        end=datetime.combine(day, end_clock, tzinfo=timezone).astimezone(UTC),
+    )
 
 
 def handleEditLoggedEvent(request: Request) -> Response:
@@ -85,13 +74,15 @@ def handleEditLoggedEvent(request: Request) -> Response:
     area_store = store.openStore(area)
     events = area_store.loadEvents()
     event = _findLoggedEvent(request, events)
+    if not isinstance(event, DidEvent):
+        raise FormError(f'logged event {event.id} is an ack, and an ack has no time to edit')
 
-    start, end = _readFormInterval(request.form)
+    interval = _readFormInterval(request.form)
     raw_task = request.form.get('task', '')
     edited = replace(
         event,
-        start=start,
-        end=end,
+        start=interval.start,
+        end=interval.end,
         note=request_fields.readFormText(request.form, 'note'),
         task=TaskId(raw_task) if raw_task else None,
     )

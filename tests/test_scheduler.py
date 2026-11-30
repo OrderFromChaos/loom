@@ -1,7 +1,6 @@
 """Tests for task placement, the free slots of the weekly windows, and staleness.
 
-Run from the project root. `loom.config` reads ./loom.toml on import, and the slot test reads the windows of the `demo`
-area. loom.example.toml has a `demo` area.
+Run from the project root. The slot test reads the windows of the `demo` area of loom.example.toml:
 
     $ uv run pytest tests/test_scheduler.py
 """
@@ -14,14 +13,11 @@ from datetime import UTC, datetime, timedelta
 from hypothesis import given
 from hypothesis import strategies as st
 
-from loom import scheduler, timemap, triage
-from loom.config import CONFIG
+from loom import config, scheduler, timemap, triage
 from loom.vocabulary import (
+    AckEvent,
     Area,
     EventId,
-    EventKind,
-    EventSource,
-    LoggedEvent,
     Plan,
     PlanBlock,
     Priority,
@@ -30,6 +26,7 @@ from loom.vocabulary import (
     Task,
     TaskId,
     TaskOrder,
+    Weekday,
 )
 
 
@@ -101,7 +98,7 @@ def testPlacementInvariantsHold(task_list: list[Task], slots: list[Slot]) -> Non
     for block in blocks:
         assert any(slot.start <= block.start and block.end <= slot.end for slot in slots)
         chunk_minutes = int((block.end - block.start).total_seconds() // 60)
-        assert chunk_minutes <= CONFIG.scheduler.max_chunk_minutes
+        assert chunk_minutes <= config.CONFIG.scheduler.max_chunk_minutes
 
     floors = {task.id: task.not_before for task in task_list}
     for block in blocks:
@@ -178,7 +175,7 @@ def testSortIntoBucketsOrdersEachBucket() -> None:
 
 def testAtRiskTaskJumpsTheShortestQueue() -> None:
     """A deferred task due today goes to `at_risk` when the task doesn't fit behind a doable-now task."""
-    due_today = _BASE.astimezone(CONFIG.timezone).date()
+    due_today = _BASE.astimezone(config.CONFIG.timezone).date()
     long_due = replace(
         _buildFixedCandidate('t_longdue1'),
         estimate_minutes=120,
@@ -229,11 +226,11 @@ def testPlacementIsDeterministic(task_list: list[Task], slots: list[Slot]) -> No
     ),
 )
 def testFreeSlotsKeepWallClockAcrossSpringForward(now: datetime) -> None:
-    zone = CONFIG.timezone
+    zone = config.CONFIG.timezone
     # the slots must cross a DST change between 3/5 and 3/10
     assert datetime(2026, 3, 5, 12, tzinfo=zone).utcoffset() != datetime(2026, 3, 10, 12, tzinfo=zone).utcoffset()
     slots = timemap.computeFreeSlots(Area('demo'), (), now, 7)
-    windows = CONFIG.areas[Area('demo')].windows
+    windows = config.CONFIG.areas[Area('demo')].windows
 
     ordered = sorted(slots, key=lambda slot: slot.start)
     for earlier, later in zip(ordered, ordered[1:], strict=False):
@@ -246,7 +243,7 @@ def testFreeSlotsKeepWallClockAcrossSpringForward(now: datetime) -> None:
         assert local_start.date() == local_end.date()
         assert any(
             local_end.time() == window.end
-            and local_end.date().weekday() in window.days
+            and Weekday.findForDate(local_end.date()) in window.days
             and window.start <= local_start.time() < window.end
             for window in windows
         )
@@ -254,7 +251,7 @@ def testFreeSlotsKeepWallClockAcrossSpringForward(now: datetime) -> None:
 
 def testPassedBlockWithNoTouchIsStale() -> None:
     task = _buildBareTask(TaskId('t_stale111'))
-    grace = timedelta(minutes=CONFIG.scheduler.stale_grace_minutes)
+    grace = timedelta(minutes=config.CONFIG.scheduler.stale_grace_minutes)
     block_end = _BASE
     now = block_end + grace + timedelta(minutes=1)
     plan = Plan(generated=_BASE, blocks=(_buildBlockEndingAt(task.id, block_end),), unplaced=())
@@ -262,7 +259,7 @@ def testPassedBlockWithNoTouchIsStale() -> None:
 
 
 def _buildBlockEndingAt(task_id: TaskId, end: datetime) -> PlanBlock:
-    return PlanBlock(task=task_id, start=end - timedelta(minutes=30), end=end, chunk=1, chunks=1)
+    return PlanBlock(task=task_id, start=end - timedelta(minutes=30), end=end, chunk_number=1, chunk_count=1)
 
 
 def _buildBareTask(task_id: TaskId, status: Status = Status.TODO, completed: datetime | None = None) -> Task:
@@ -285,7 +282,7 @@ def _buildBareTask(task_id: TaskId, status: Status = Status.TODO, completed: dat
 
 def testAckAfterTheBlockClearsStaleness() -> None:
     task = _buildBareTask(TaskId('t_acked111'))
-    grace = timedelta(minutes=CONFIG.scheduler.stale_grace_minutes)
+    grace = timedelta(minutes=config.CONFIG.scheduler.stale_grace_minutes)
     block_end = _BASE
     now = block_end + grace + timedelta(minutes=10)
     plan = Plan(generated=_BASE, blocks=(_buildBlockEndingAt(task.id, block_end),), unplaced=())
@@ -293,22 +290,13 @@ def testAckAfterTheBlockClearsStaleness() -> None:
     assert triage.collectStaleTaskIds({task.id: task}, plan, (), (ack,), now) == frozenset()
 
 
-def _buildAck(task_id: TaskId, at: datetime) -> LoggedEvent:
-    return LoggedEvent(
-        id=EventId('e_abcdefgh'),
-        kind=EventKind.ACK,
-        at=at,
-        start=None,
-        end=None,
-        note='',
-        task=task_id,
-        source=EventSource.MANUAL,
-    )
+def _buildAck(task_id: TaskId, at: datetime) -> AckEvent:
+    return AckEvent(id=EventId('e_abcdefgh'), written_at=at, task=task_id)
 
 
 def testANewerUnmetBlockMakesAnAckedTaskStaleAgain() -> None:
     task = _buildBareTask(TaskId('t_again111'))
-    grace = timedelta(minutes=CONFIG.scheduler.stale_grace_minutes)
+    grace = timedelta(minutes=config.CONFIG.scheduler.stale_grace_minutes)
     first_end = _BASE
     second_end = _BASE + timedelta(days=1)
     now = second_end + grace + timedelta(minutes=1)
@@ -319,7 +307,7 @@ def testANewerUnmetBlockMakesAnAckedTaskStaleAgain() -> None:
 
 def testRetiredHistoryAloneStillMarksStale() -> None:
     task = _buildBareTask(TaskId('t_hist1111'))
-    grace = timedelta(minutes=CONFIG.scheduler.stale_grace_minutes)
+    grace = timedelta(minutes=config.CONFIG.scheduler.stale_grace_minutes)
     block_end = _BASE
     now = block_end + grace + timedelta(minutes=1)
     assert triage.collectStaleTaskIds({task.id: task}, None, (_buildBlockEndingAt(task.id, block_end),), (), now) == {
@@ -329,7 +317,7 @@ def testRetiredHistoryAloneStillMarksStale() -> None:
 
 def testDoneTaskIsNeverStale() -> None:
     task = _buildBareTask(TaskId('t_done1111'), status=Status.DONE, completed=_BASE + timedelta(hours=2))
-    grace = timedelta(minutes=CONFIG.scheduler.stale_grace_minutes)
+    grace = timedelta(minutes=config.CONFIG.scheduler.stale_grace_minutes)
     now = _BASE + grace + timedelta(hours=3)
     assert (
         triage.collectStaleTaskIds({task.id: task}, None, (_buildBlockEndingAt(task.id, _BASE),), (), now)

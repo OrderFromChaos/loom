@@ -6,8 +6,7 @@ from collections.abc import Mapping
 from datetime import date
 
 from loom import coloring, config, graph
-from loom.config import CONFIG
-from loom.vocabulary import DAY_NAMES, Area, Goal, GoalId, Status, Task, TaskId
+from loom.vocabulary import Area, Goal, GoalId, Status, Task, TaskId, Weekday
 from loom.web import page_shell
 from loom.web.web_vocabulary import View
 
@@ -30,7 +29,7 @@ def renderAchievementsPage(
         count = len(finished)
         sections.append(
             f'<section class="goal ach-day"><div class="goal-head">'
-            f'<h2>{DAY_NAMES[day.weekday()]} {day.isoformat()}</h2>'
+            f'<h2>{Weekday.findForDate(day).value} {day.isoformat()}</h2>'
             f'<span class="badge done-count">{count} done</span></div>'
             f'{rows}</section>',
         )
@@ -44,7 +43,7 @@ def _renderAchievementRow(
     goals: Mapping[GoalId, Goal],
     tasks: Mapping[TaskId, Task],
 ) -> str:
-    finished_at = task.completed.astimezone(CONFIG.timezone).strftime('%H:%M') if task.completed else ''
+    finished_at = task.completed.astimezone(config.CONFIG.timezone).strftime('%H:%M') if task.completed else ''
     goal_id = graph.findEffectiveGoal(task, tasks)
     goal = goals.get(goal_id) if goal_id is not None else None
     goal_chip = f'<span class="badge">{page_shell.escapeHtml(goal.title)}</span>' if goal is not None else ''

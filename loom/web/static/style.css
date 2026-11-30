@@ -284,7 +284,6 @@ details.edit > summary { cursor: pointer; color: var(--muted); }
 .add-form input[name='title'] { min-width: 16rem; }
 .minutes { width: 4.5rem; }
 .check { display: inline-flex; align-items: center; gap: 0.25rem; }
-.cycle { color: var(--danger); font-weight: 600; margin: 0.2rem 0; }
 
 /* ── achievements ────────────────────────────────────── */
 .ach-row { display: flex; align-items: center; gap: 0.5rem; padding: 0.12rem 0.2rem; }

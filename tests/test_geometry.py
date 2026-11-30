@@ -38,7 +38,7 @@ def testBoxesStayInsideTheWindowAndColumns(spans: _SpanList) -> None:
         assert 0.0 <= box.top_percent <= 100.0
         assert box.height_percent > 0.0
         assert box.top_percent + box.height_percent <= 100.0001
-        assert 0 <= box.column < box.columns
+        assert 0 <= box.column_index < box.column_count
 
 
 @given(spans=_buildSpanStrategy())
@@ -49,7 +49,7 @@ def testOverlappingSpansNeverShareAColumn(spans: _SpanList) -> None:
         for second_span, second_box in visible[first_index + 1 :]:
             overlap = max(first_span[0], second_span[0], _DAY_START) < min(first_span[1], second_span[1], _DAY_END)
             if overlap:
-                assert first_box.column != second_box.column
+                assert first_box.column_index != second_box.column_index
 
 
 ### vocabulary #########################################################################

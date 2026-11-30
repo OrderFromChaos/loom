@@ -36,7 +36,7 @@ def groupChildrenByParent(tasks: Mapping[TaskId, Task]) -> ChildIndex:
     }
 
 
-def listStarvingGoals(goals: Mapping[GoalId, Goal], tasks: Mapping[TaskId, Task]) -> tuple[Goal, ...]:
+def listGoalsWithoutOpenTasks(goals: Mapping[GoalId, Goal], tasks: Mapping[TaskId, Task]) -> tuple[Goal, ...]:
     fed = _collectOpenGoalIds(tasks)
     return tuple(goal for goal_id, goal in sorted(goals.items()) if goal_id not in fed and goal.completed is None)
 

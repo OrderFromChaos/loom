@@ -5,8 +5,8 @@ from __future__ import annotations
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 
-from loom.config import CONFIG
-from loom.vocabulary import Area, FixedEvent, Slot
+from loom import config
+from loom.vocabulary import Area, FixedEvent, Slot, Weekday
 
 
 def computeFreeSlots(
@@ -15,19 +15,15 @@ def computeFreeSlots(
     now: datetime,
     horizon_days: int,
 ) -> tuple[Slot, ...]:
-    """
-    Returns:
-        Two slots overlap when two windows of the area overlap.
-    """
-    timezone = CONFIG.timezone
+    timezone = config.CONFIG.timezone
     first_day = now.astimezone(timezone).date()
     leading_edge = _ceilToStep(now)
 
     expanded = []
     for day_offset in range(horizon_days + 1):
         day = first_day + timedelta(days=day_offset)
-        for window in CONFIG.areas[area].windows:
-            if day.weekday() not in window.days:
+        for window in config.CONFIG.areas[area].windows:
+            if Weekday.findForDate(day) not in window.days:
                 continue
             start = datetime.combine(day, window.start, tzinfo=timezone).astimezone(UTC)
             end = datetime.combine(day, window.end, tzinfo=timezone).astimezone(UTC)
@@ -35,9 +31,17 @@ def computeFreeSlots(
                 continue
             expanded.append(Slot(start=max(start, leading_edge), end=end))
 
-    expanded.sort(key=lambda slot: slot.start)
-    free = _subtractFixedEvents(expanded, fixed)
-    return tuple(free)
+    return subtractSlots(_mergeOverlappingSlots(expanded), [Slot(start=event.start, end=event.end) for event in fixed])
+
+
+def _mergeOverlappingSlots(slots: Iterable[Slot]) -> tuple[Slot, ...]:
+    merged: list[Slot] = []
+    for slot in sorted(slots, key=lambda candidate: candidate.start):
+        if merged and slot.start < merged[-1].end:
+            merged[-1] = Slot(start=merged[-1].start, end=max(merged[-1].end, slot.end))
+        else:
+            merged.append(slot)
+    return tuple(merged)
 
 
 def _ceilToStep(moment: datetime) -> datetime:
@@ -48,20 +52,15 @@ def _ceilToStep(moment: datetime) -> datetime:
     return floored
 
 
-def _subtractFixedEvents(slots: Iterable[Slot], fixed: Iterable[FixedEvent]) -> list[Slot]:
-    busy = sorted((event.start, event.end) for event in fixed)
-
+def subtractSlots(slots: Iterable[Slot], busy: Iterable[Slot]) -> tuple[Slot, ...]:
+    busy_sorted = sorted(busy, key=lambda taken: taken.start)
     free = []
     for slot in slots:
         pieces = [slot]
-        for busy_start, busy_end in busy:
-            remaining: list[Slot] = []
-            for piece in pieces:
-                remaining.extend(_subtractInterval(piece, busy_start, busy_end))
-            pieces = remaining
+        for taken in busy_sorted:
+            pieces = [left for piece in pieces for left in _subtractInterval(piece, taken.start, taken.end)]
         free.extend(pieces)
-
-    return free
+    return tuple(free)
 
 
 def _subtractInterval(piece: Slot, busy_start: datetime, busy_end: datetime) -> tuple[Slot, ...]:

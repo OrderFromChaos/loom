@@ -14,7 +14,7 @@ import tomlkit
 from tomlkit.items import Comment, Item, Key, Table, Whitespace
 
 from loom import config, values
-from loom.vocabulary import Area, ConfigError
+from loom.vocabulary import Area, ConfigError, InvalidSettingError
 
 
 _DEFAULT_AREA_WINDOWS = ('Mon-Sun 09:00-21:00',)
@@ -23,26 +23,25 @@ _DEFAULT_AREA_WINDOWS = ('Mon-Sun 09:00-21:00',)
 def saveAreaFinished(area: Area, finished: date | None) -> None:
     """
     Raises:
-        ConfigError: the area isn't in loom.toml, or the area is the last open area.
+        InvalidSettingError: the area isn't in loom.toml, or the area is the last open area.
     """
     document = _readConfigDocument()
     tables = document['areas']
     if area not in tables:
-        raise ConfigError(f'the area {area!r} is not in loom.toml')
+        raise InvalidSettingError(f'the area {area!r} is not in loom.toml')
 
     if finished is None:
         if 'finished' in tables[area]:
             del tables[area]['finished']
     else:
         if not any(name != area and 'finished' not in tables[name] for name in tables):
-            raise ConfigError(f'{area!r} is the last open area. Open or add another before finishing it')
+            raise InvalidSettingError(f'{area!r} is the last open area. Open or add another before finishing it')
         _setKeepingTrivia(tables[area], 'finished', finished)
     _writeConfigDocument(document)
 
 
-def readAreaOrder() -> dict[Area, int]:
-    """Read the switcher position of each area from loom.toml.
-
+def readSwitcherOrder() -> dict[Area, int]:
+    """
     Raises:
         ConfigError: the file doesn't exist or isn't TOML, a table is missing, or an order isn't a positive integer.
     """
@@ -63,18 +62,18 @@ def readAreaOrder() -> dict[Area, int]:
 def saveAreaOrder(areas: Sequence[Area]) -> None:
     """
     Raises:
-        ConfigError: an area isn't in loom.toml, is hidden, or appears twice.
+        InvalidSettingError: an area isn't in loom.toml, is hidden, or appears twice.
     """
     if len(set(areas)) != len(areas):
-        raise ConfigError('an area appears twice in the new order')
+        raise InvalidSettingError('an area appears twice in the new order')
 
     document = _readConfigDocument()
     tables = document['areas']
     for area in areas:
         if area not in tables:
-            raise ConfigError(f'the area {area!r} is not in loom.toml')
+            raise InvalidSettingError(f'the area {area!r} is not in loom.toml')
         if tables[area].get('hidden') is True:
-            raise ConfigError(f'{area!r} is hidden. Hidden areas have no place in the switcher')
+            raise InvalidSettingError(f'{area!r} is hidden. Hidden areas have no place in the switcher')
 
     for position, area in enumerate(areas, start=1):
         _setKeepingTrivia(tables[area], 'order', position)
@@ -87,16 +86,19 @@ def saveAreaOrder(areas: Sequence[Area]) -> None:
 def saveNewArea(area_name: str, raw_color: str) -> None:
     """
     Raises:
-        ConfigError: the name is malformed, reserved, or taken, or the color isn't "#rrggbb".
+        InvalidSettingError: the name is malformed, reserved, or taken, or the color isn't "#rrggbb".
     """
-    config.checkAreaName(area_name)
-    color = config.parseColor(raw_color, f'areas.{area_name}')
+    try:
+        config.checkAreaName(area_name)
+        color = config.parseColor(raw_color, f'areas.{area_name}')
+    except ValueError as exc:
+        raise InvalidSettingError(str(exc)) from exc
 
     document = _readConfigDocument()
     if area_name in document['areas']:
-        raise ConfigError(f'the area {area_name!r} already exists')
+        raise InvalidSettingError(f'the area {area_name!r} already exists')
 
-    trailing = _popTrailingTrivia(document['areas'][list(document['areas'])[-1]])
+    trailing = _popTrailingCommentLines(document['areas'][list(document['areas'])[-1]])
     area_table = tomlkit.table()
     area_table['windows'] = list(_DEFAULT_AREA_WINDOWS)
     area_table['color'] = str(color)
@@ -122,12 +124,15 @@ def readAreaWindowLines(area: Area) -> tuple[str, ...]:
 def saveAreaWindows(area: Area, window_lines: Sequence[str]) -> None:
     """
     Raises:
-        ConfigError: the list is empty, or a line doesn't parse.
+        InvalidSettingError: the list is empty, or a line doesn't parse.
     """
     if not window_lines:
-        raise ConfigError('at least one window is required')
-    for line in window_lines:
-        config.parseWindow(line, f'areas.{area}')
+        raise InvalidSettingError('at least one window is required')
+    try:
+        for line in window_lines:
+            config.parseWindow(line, f'areas.{area}')
+    except ValueError as exc:
+        raise InvalidSettingError(str(exc)) from exc
     document = _readConfigDocument()
     document['areas'][area]['windows'] = list(window_lines)
     _writeConfigDocument(document)
@@ -136,9 +141,12 @@ def saveAreaWindows(area: Area, window_lines: Sequence[str]) -> None:
 def saveAreaColor(area: Area, raw_color: str) -> None:
     """
     Raises:
-        ConfigError: the color isn't "#rrggbb".
+        InvalidSettingError: the color isn't "#rrggbb".
     """
-    color = config.parseColor(raw_color, f'areas.{area}')
+    try:
+        color = config.parseColor(raw_color, f'areas.{area}')
+    except ValueError as exc:
+        raise InvalidSettingError(str(exc)) from exc
     document = _readConfigDocument()
     document['areas'][area]['color'] = str(color)
     _writeConfigDocument(document)
@@ -147,21 +155,25 @@ def saveAreaColor(area: Area, raw_color: str) -> None:
 def savePalette(entries: Sequence[tuple[str, str]]) -> None:
     """
     Raises:
-        ConfigError: a name is empty or repeated, a color isn't "#rrggbb", [categories] is malformed, or the category of
-            a [categories] rule isn't a name in `entries`.
+        InvalidSettingError: a name is empty or repeated, a color isn't "#rrggbb", or the category of a [categories]
+            rule isn't a name in `entries`.
+        ConfigError: [categories] in loom.toml is malformed.
     """
     seen = set()
     for name, raw_color in entries:
         if not name:
-            raise ConfigError('loom.toml [palette]: a name is empty')
+            raise InvalidSettingError('[palette] a name is empty')
         if name in seen:
-            raise ConfigError(f'loom.toml [palette]: {name!r} appears twice')
+            raise InvalidSettingError(f'[palette] {name!r} appears twice')
         seen.add(name)
-        config.parseColor(raw_color, 'palette')
+        try:
+            config.parseColor(raw_color, 'palette')
+        except ValueError as exc:
+            raise InvalidSettingError(str(exc)) from exc
 
     for pattern_text, category in readCategoryRuleEntries():
         if category not in seen:
-            raise ConfigError(f'{category!r} is still used by the category rule {pattern_text!r}')
+            raise InvalidSettingError(f'{category!r} is still used by the category rule {pattern_text!r}')
 
     _writeStringTable('palette', entries)
 
@@ -173,23 +185,23 @@ def readCategoryRuleEntries() -> tuple[tuple[str, str], ...]:
 def saveCategoryRules(entries: Sequence[tuple[str, str]]) -> None:
     """
     Raises:
-        ConfigError: a pattern is empty, repeated, or doesn't compile, a category isn't a palette name, or [palette] is
-            malformed.
+        InvalidSettingError: a pattern is empty, repeated, or doesn't compile, or a category isn't a palette name.
+        ConfigError: [palette] in loom.toml is malformed.
     """
     palette_names = {name for name, _ in readPaletteEntries()}
     seen = set()
     for pattern_text, category in entries:
         if not pattern_text:
-            raise ConfigError('loom.toml [categories]: a pattern is empty')
+            raise InvalidSettingError('[categories] a pattern is empty')
         if pattern_text in seen:
-            raise ConfigError(f'loom.toml [categories]: {pattern_text!r} appears twice')
+            raise InvalidSettingError(f'[categories] {pattern_text!r} appears twice')
         seen.add(pattern_text)
         if category not in palette_names:
-            raise ConfigError(f'{category!r} is not a palette category')
+            raise InvalidSettingError(f'{category!r} is not a palette category')
         try:
             re.compile(pattern_text, re.IGNORECASE)
         except re.error as exc:
-            raise ConfigError(f'{pattern_text!r} is not a valid regex: {exc}') from exc
+            raise InvalidSettingError(f'{pattern_text!r} is not a valid regex: {exc}') from exc
 
     _writeStringTable('categories', entries)
 
@@ -203,15 +215,13 @@ def _readConfigDocument() -> tomlkit.TOMLDocument:
 
 
 def _setKeepingTrivia(table: Table, key: str, value: object) -> None:
-    trailing = _popTrailingTrivia(table)
+    trailing = _popTrailingCommentLines(table)
     table[key] = value
     table.value.body.extend(trailing)
 
 
-def _popTrailingTrivia(table: Table) -> list[tuple[Key | None, Item]]:
-    """Remove the blank lines and comments after the last key of a table.
-
-    tomlkit puts those lines in the body of the table, but the comments are about the next section of the file. A key
+def _popTrailingCommentLines(table: Table) -> list[tuple[Key | None, Item]]:
+    """tomlkit puts those lines in the body of the table, but the comments are about the next section of the file. A key
     added to the table, or a table appended after the table, would land below the comments.
     """
     trailing: list[tuple[Key | None, Item]] = []

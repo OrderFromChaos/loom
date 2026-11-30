@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 
 from loom import cadence, recurring, scheduler, store
 from loom.vocabulary import (
-    DAY_NAMES,
+    WEEKDAYS,
     Cadence,
     CadenceError,
     GoalId,
@@ -46,7 +46,7 @@ def handleAddTemplate(request: Request) -> Response:
         deadline_after_days=None,
         wait_for_completion=False,
         created=datetime.now(UTC),
-        last_added=None,
+        clock=None,
     )
     template = _applyTemplateForm(request.form, blank)
     templates[template.id] = template
@@ -80,7 +80,7 @@ def _readFormCadence(form: Mapping[str, str]) -> Cadence:
         FormError: the form has zero or several cadences filled in, a date lacks the month or the day, or a number is
             malformed or out of range.
     """
-    days = frozenset(index for index, name in enumerate(DAY_NAMES) if f'day_{name.lower()}' in form)
+    days = frozenset(day for day in WEEKDAYS if f'day_{day.value.lower()}' in form)
     every_days = request_fields.readFormOptionalPositiveInt(form, 'every_days')
     day_of_month = request_fields.readFormOptionalPositiveInt(form, 'day_of_month')
     year_month = request_fields.readFormOptionalPositiveInt(form, 'year_month')

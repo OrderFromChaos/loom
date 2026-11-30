@@ -9,10 +9,9 @@ from collections.abc import Iterable, Mapping
 from datetime import date, datetime, timedelta
 
 from loom import config, graph
-from loom.config import CONFIG
 from loom.vocabulary import (
     DeadlineEntry,
-    EventKind,
+    DidEvent,
     Goal,
     GoalId,
     LoggedEvent,
@@ -39,7 +38,7 @@ def collectStaleTaskIds(
     events: Iterable[LoggedEvent],
     now: datetime,
 ) -> frozenset[TaskId]:
-    grace = timedelta(minutes=CONFIG.scheduler.stale_grace_minutes)
+    grace = timedelta(minutes=config.CONFIG.scheduler.stale_grace_minutes)
     plan_blocks = plan.blocks if plan is not None else ()
 
     promised: dict[TaskId, datetime] = {}
@@ -54,7 +53,7 @@ def collectStaleTaskIds(
     for event in events:
         if event.task is None:
             continue
-        touched_at = event.end if event.kind is EventKind.DID and event.end is not None else event.at
+        touched_at = event.end if isinstance(event, DidEvent) else event.written_at
         recorded = touches.get(event.task)
         if recorded is None or touched_at > recorded:
             touches[event.task] = touched_at

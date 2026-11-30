@@ -1,8 +1,4 @@
-"""Render the tasks page.
-
-The tree walk uses an explicit stack, so a tree deeper than the Python recursion limit still renders. A hand edit of
-tasks.json can make a task an ancestor of itself, and such a task renders as a cycle marker.
-"""
+"""Render the tasks page."""
 
 from __future__ import annotations
 
@@ -11,7 +7,6 @@ from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time
 
 from loom import config, graph, scheduler, triage
-from loom.config import CONFIG
 from loom.vocabulary import Area, ChildIndex, Goal, GoalId, Priority, Status, Task, TaskId, TaskOrder
 from loom.web import page_shell
 from loom.web.web_vocabulary import MoveDirection, View
@@ -39,7 +34,7 @@ def renderTasksPage(
         open_ids=_collectFocusChainIds(tasks, focus),
         here=_buildPagePath(area, root, focus),
         id_prefix='',
-        crumbs={},
+        crumb_html={},
         order=order,
         at_risk=at_risk,
         now=now,
@@ -71,7 +66,7 @@ def _renderSubtreeView(context: _PageContext, root_task: Task) -> str:
 
 
 def _renderGoalSections(context: _PageContext, goals: Mapping[GoalId, Goal]) -> str:
-    starving = {goal.id for goal in graph.listStarvingGoals(goals, context.tasks)}
+    starving = {goal.id for goal in graph.listGoalsWithoutOpenTasks(goals, context.tasks)}
     roots = context.children.get(None, ())
     ordered = sorted(goals.values(), key=graph.computeGoalSortKey)
     active = tuple(goal for goal in ordered if goal.completed is None)
@@ -157,9 +152,9 @@ def _renderMoveButton(context: _PageContext, goal: Goal, direction: MoveDirectio
 def _pickMoveArrow(direction: MoveDirection) -> str:
     match direction:
         case MoveDirection.UP:
-            return '&#9650;'
+            return '▲'
         case MoveDirection.DOWN:
-            return '&#9660;'
+            return '▼'
 
 
 def _renderRootsAroundAddLine(context: _PageContext, roots: tuple[Task, ...], goal: GoalId | None) -> str:
@@ -196,7 +191,7 @@ def _renderAutoGroup(context: _PageContext, goals: Mapping[GoalId, Goal], auto_t
             buckets = scheduler.sortIntoBuckets(auto_tasks, context.at_risk, now)
             lanes = (buckets.at_risk, buckets.quickest, buckets.not_yet, buckets.unestimated)
 
-    crumbs = {}
+    crumb_html = {}
     for task in auto_tasks:
         goal_id = graph.findEffectiveGoal(task, context.tasks)
         path = [goals[goal_id].title] if goal_id is not None and goal_id in goals else []
@@ -205,7 +200,7 @@ def _renderAutoGroup(context: _PageContext, goals: Mapping[GoalId, Goal], auto_t
             for ancestor in reversed(graph.listAncestorIds(task.id, context.tasks))
         )
         if path:
-            crumbs[task.id] = (
+            crumb_html[task.id] = (
                 f'<span class="crumb">{" &rsaquo; ".join(page_shell.escapeHtml(part) for part in path)}</span>'
             )
 
@@ -217,7 +212,7 @@ def _renderAutoGroup(context: _PageContext, goals: Mapping[GoalId, Goal], auto_t
         return_to=context.here,
         title='list and schedule the quickest tasks first',
     )
-    auto_context = replace(context, id_prefix='auto-', crumbs=crumbs)
+    auto_context = replace(context, id_prefix='auto-', crumb_html=crumb_html)
     return (
         f'<details class="goal auto-group" data-fold="auto" open>'
         f'<summary class="goal-head"><h2>Auto</h2>{toggle}</summary>'
@@ -285,7 +280,7 @@ def _renderFinishedGoals(context: _PageContext, finished: tuple[Goal, ...], root
 
 
 def _renderAreaEnd(context: _PageContext) -> str:
-    if CONFIG.areas[context.area].finished is None:
+    if config.CONFIG.areas[context.area].finished is None:
         action, label = 'finish', 'finish area'
         hint = f'take {context.area} off the switcher and stop planning it; its data stays, and + reopens it'
     else:
@@ -302,56 +297,35 @@ def _renderAreaEnd(context: _PageContext) -> str:
 
 
 def _renderTree(context: _PageContext, roots: tuple[Task, ...]) -> str:
-    parts: list[str] = []
-    stack: list[_TreeStep] = [_OpenTask(task) for task in reversed(roots)]
-    path: set[TaskId] = set()
+    return ''.join(_renderTask(context, task) for task in roots)
 
-    while stack:
-        match stack.pop():
-            case _EmitHtml(markup):
-                parts.append(markup)
-            case _LeaveTask(task_id):
-                path.discard(task_id)
-            case _OpenTask(task):
-                if task.id in path:
-                    title = page_shell.escapeHtml(task.title)
-                    parts.append(f'<div class="cycle">&#9888; cycle: {title} is its own ancestor</div>')
-                    continue
-                path.add(task.id)
-                is_open = task.id in context.open_ids or (task.parent is None and graph.stillOpen(task))
-                done_attr = '' if graph.stillOpen(task) else ' data-done="1"'
-                prefix = context.id_prefix
-                notes = f'<p class="notes">{page_shell.escapeHtml(task.notes)}</p>' if task.notes else ''
-                parts.append(
-                    f'<details class="task" id="{prefix}task-{task.id}" data-task="{prefix}{task.id}"{done_attr}'
-                    f'{" open" if is_open else ""}>'
-                    f'<summary>{_renderTaskSummary(context, task)}</summary>'
-                    f'<input type="checkbox" id="{prefix}edit-state-{task.id}" class="panel-state edit-state">'
-                    f'<input type="checkbox" id="{prefix}add-state-{task.id}" class="panel-state add-state">'
-                    f'{_renderTaskEditPanel(context, task)}'
-                    f'<div class="children">{notes}',
-                )
-                child_group = context.children.get(task.id, ())
-                open_children = tuple(child for child in child_group if graph.stillOpen(child))
-                done_children = tuple(child for child in child_group if not graph.stillOpen(child))
 
-                stack.append(_EmitHtml(f'</div>{_renderChildAdder(context, task)}</details>'))
-                stack.append(_LeaveTask(task.id))
-                if done_children:
-                    # the finished children go in one fold after the open children
-                    wrapper_open = any(child.id in context.open_ids for child in done_children)
-                    stack.append(_EmitHtml('</details>'))
-                    stack.extend(_OpenTask(child) for child in reversed(done_children))
-                    stack.append(
-                        _EmitHtml(
-                            f'<details class="finished-tasks" data-fold="{prefix}fin-{task.id}"'
-                            f'{" open" if wrapper_open else ""}>'
-                            f'<summary>{len(done_children)} finished</summary>',
-                        ),
-                    )
-                stack.extend(_OpenTask(child) for child in reversed(open_children))
+def _renderTask(context: _PageContext, task: Task) -> str:
+    child_group = context.children.get(task.id, ())
+    open_children = tuple(child for child in child_group if graph.stillOpen(child))
+    done_children = tuple(child for child in child_group if not graph.stillOpen(child))
+    children_html = _renderTree(context, open_children)
+    prefix = context.id_prefix
+    if done_children:
+        wrapper_open = any(child.id in context.open_ids for child in done_children)
+        children_html += (
+            f'<details class="finished-tasks" data-fold="{prefix}fin-{task.id}"{" open" if wrapper_open else ""}>'
+            f'<summary>{len(done_children)} finished</summary>'
+            f'{_renderTree(context, done_children)}</details>'
+        )
 
-    return ''.join(parts)
+    is_open = task.id in context.open_ids or (task.parent is None and graph.stillOpen(task))
+    done_attr = '' if graph.stillOpen(task) else ' data-done="1"'
+    notes = f'<p class="notes">{page_shell.escapeHtml(task.notes)}</p>' if task.notes else ''
+    return (
+        f'<details class="task" id="{prefix}task-{task.id}" data-task="{prefix}{task.id}"{done_attr}'
+        f'{" open" if is_open else ""}>'
+        f'<summary>{_renderTaskSummary(context, task)}</summary>'
+        f'<input type="checkbox" id="{prefix}edit-state-{task.id}" class="panel-state edit-state">'
+        f'<input type="checkbox" id="{prefix}add-state-{task.id}" class="panel-state add-state">'
+        f'{_renderTaskEditPanel(context, task)}'
+        f'<div class="children">{notes}{children_html}</div>{_renderChildAdder(context, task)}</details>'
+    )
 
 
 def _renderTaskSummary(context: _PageContext, task: Task) -> str:
@@ -365,7 +339,7 @@ def _renderTaskSummary(context: _PageContext, task: Task) -> str:
     if graph.stillOpen(task):
         tick = page_shell.renderPostButton(
             f'{task_path}/tick',
-            '&check;',
+            '✓',
             button_class='tick',
             form_class='tick-form',
             return_to=context.here,
@@ -374,7 +348,7 @@ def _renderTaskSummary(context: _PageContext, task: Task) -> str:
     elif task.status is Status.DONE:
         tick = page_shell.renderPostButton(
             f'{task_path}/reopen',
-            '&check;',
+            '✓',
             button_class='tick undo',
             form_class='tick-form',
             return_to=context.here,
@@ -416,7 +390,7 @@ def _renderTaskSummary(context: _PageContext, task: Task) -> str:
     drill = f'<a class="drill" href="/{context.area}/tasks?root={task.id}" title="drill in">&#8618;</a>'
     title = page_shell.escapeHtml(task.title)
     return (
-        f'{caret}{tick}<span class="{title_class}">{title}</span>{context.crumbs.get(task.id, "")}'
+        f'{caret}{tick}<span class="{title_class}">{title}</span>{context.crumb_html.get(task.id, "")}'
         f'{sub_count}{"".join(badges)}'
         f'{_renderDependencyChips(context, task)}{tools}{drill}'
     )
@@ -449,7 +423,7 @@ def _renderDependencyChips(context: _PageContext, task: Task) -> str:
     for dependency in task.blocked_by:
         remove = page_shell.renderPostButton(
             f'/{context.area}/tasks/{task.id}/deps/remove',
-            '&times;',
+            '×',
             button_class='chip-x',
             return_to=context.here,
             title='remove dependency',
@@ -485,7 +459,7 @@ def _renderTaskEditPanel(context: _PageContext, task: Task) -> str:
     deadline = task.deadline.isoformat() if task.deadline is not None else ''
     not_before_day = not_before_time = ''
     if task.not_before is not None:
-        local = task.not_before.astimezone(CONFIG.timezone)
+        local = task.not_before.astimezone(config.CONFIG.timezone)
         not_before_day = local.date().isoformat()
         not_before_time = local.strftime('%H:%M') if local.time() != time(0) else ''
     checked = ' checked' if task.auto_schedule else ''
@@ -512,7 +486,7 @@ def _renderTaskEditPanel(context: _PageContext, task: Task) -> str:
         f'<input type="time" name="not_before_time" value="{not_before_time}"></label>'
         f'<label>status <select name="status">{status_options}</select></label>'
         f'<label>priority <select name="priority">{priority_options}</select></label>'
-        f'<label>color {_renderColorSelect(task)}</label>'
+        f'<label>color {_renderCategorySelect(task)}</label>'
         f'<label class="check"><input type="checkbox" name="auto_schedule"{checked}> auto-schedule</label>'
         f'<button class="button">save</button></form>'
         f'<form method="post" action="{task_path}/deps/add" class="dep-form">'
@@ -537,14 +511,14 @@ def _renderTaskAddForm(context: _PageContext, parent: TaskId | None, goal: GoalI
     )
 
 
-def _renderColorSelect(task: Task) -> str:
-    """A task color that isn't in `CONFIG.palette` is an option too, so the color isn't cleared when the user saves the
-    form.
+def _renderCategorySelect(task: Task) -> str:
+    """A task category that isn't in `config.CONFIG.palette` is an option too, so the category isn't cleared when the
+    user saves the form.
     """
-    names = list(CONFIG.palette)
-    if task.color is not None and task.color not in CONFIG.palette:
-        names.append(task.color)
-    options = page_shell.renderOptions((('', '(auto)'), *((name, name) for name in names)), task.color)
+    names = list(config.CONFIG.palette)
+    if task.category is not None and task.category not in config.CONFIG.palette:
+        names.append(task.category)
+    options = page_shell.renderOptions((('', '(auto)'), *((name, name) for name in names)), task.category)
     return f'<select name="color">{options}</select>'
 
 
@@ -580,7 +554,7 @@ def _buildPagePath(area: Area, root: TaskId | None, focus: TaskId | None) -> str
 
 
 def _formatLocalMoment(moment: datetime) -> str:
-    local = moment.astimezone(CONFIG.timezone)
+    local = moment.astimezone(config.CONFIG.timezone)
     if local.time() == time(0):
         return local.date().isoformat()
     return local.strftime('%Y-%m-%d %H:%M')
@@ -601,26 +575,8 @@ class _PageContext:
     open_ids: frozenset[TaskId]
     here: str
     id_prefix: str
-    crumbs: Mapping[TaskId, str]  # this HTML has the path of the goal and the ancestors of a task
+    crumb_html: Mapping[TaskId, str]
     order: TaskOrder
     at_risk: frozenset[TaskId]
     now: datetime
     today: date
-
-
-@dataclass(frozen=True)
-class _OpenTask:
-    task: Task
-
-
-@dataclass(frozen=True)
-class _EmitHtml:
-    markup: str
-
-
-@dataclass(frozen=True)
-class _LeaveTask:
-    task_id: TaskId
-
-
-_TreeStep = _OpenTask | _EmitHtml | _LeaveTask
