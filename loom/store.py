@@ -46,17 +46,22 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TypeVar
 
+from loom import cadence
 from loom.config import CONFIG
 from loom.vocabulary import (
     DAY_NAMES,
     Area,
+    Cadence,
+    CadenceError,
     EventId,
     EventKind,
     EventSource,
     FixedEvent,
     Goal,
     GoalId,
+    IntervalCadence,
     LoggedEvent,
+    MonthlyCadence,
     Plan,
     PlanBlock,
     Preferences,
@@ -73,6 +78,8 @@ from loom.vocabulary import (
     TaskId,
     TaskOrder,
     Unplaced,
+    WeekdayCadence,
+    YearlyCadence,
 )
 
 
@@ -466,13 +473,10 @@ def _parseTemplate(raw_id: str, raw_record: object, data_path: Path) -> Recurrin
 
     try:
         goal = _readOptionalString(raw_record, 'goal')
-        day_numbers = _readDayNumbers(raw_record, 'days')
-        every = _readOptionalPositiveInt(raw_record, 'every_days')
-        if bool(day_numbers) == (every is not None):
-            raise ValueError("exactly one of 'days' and 'every_days' must be set")
+        template_cadence = _readCadence(raw_record)
         next_due = _readOptionalDate(raw_record, 'next_due')
-        if next_due is not None and every is None:
-            raise ValueError("'next_due' applies to 'every_days' templates only. Anchor days set their own dates")
+        if next_due is not None and not isinstance(template_cadence, IntervalCadence):
+            raise ValueError("'next_due' applies to 'every_days' templates only. Calendar dates set their own")
         return RecurringTask(
             id=RecurringId(raw_id),
             title=_readString(raw_record, 'title'),
@@ -481,18 +485,48 @@ def _parseTemplate(raw_id: str, raw_record: object, data_path: Path) -> Recurrin
             auto_schedule=_readBool(raw_record, 'auto_schedule'),
             priority=Priority(_readString(raw_record, 'priority')),
             goal=GoalId(goal) if goal is not None else None,
-            days=day_numbers,
-            every_days=every,
+            cadence=template_cadence,
             deadline_after_days=_readOptionalDayCount(raw_record, 'deadline_after_days'),
             # a record without the field predates it. Such an interval template waits for
             # completion, and an anchored one stacks copies
-            wait_for_completion=_readOptionalBool(raw_record, 'wait_for_completion', default=every is not None),
+            wait_for_completion=_readOptionalBool(
+                raw_record,
+                'wait_for_completion',
+                default=isinstance(template_cadence, IntervalCadence),
+            ),
             created=_readTimestamp(raw_record, 'created'),
             last_added=_readOptionalTimestamp(raw_record, 'last_added'),
             next_due=next_due,
         )
-    except ValueError as exc:
+    except (ValueError, CadenceError) as exc:
         raise _reject(data_path, f'{raw_id}: {exc}') from exc
+
+
+def _readCadence(record: Mapping[str, object]) -> Cadence:
+    """Read the one cadence key a template record sets.
+
+    Raises:
+        ValueError: no cadence key is set, or more than one is.
+        CadenceError: a day of the month or a date of the year is out of range.
+    """
+    day_numbers = _readDayNumbers(record, 'days')
+    every_days = _readOptionalPositiveInt(record, 'every_days')
+    day_of_month = _readOptionalPositiveInt(record, 'day_of_month')
+    raw_date_of_year = _readOptionalString(record, 'date_of_year')
+    keys = "'days', 'every_days', 'day_of_month' or 'date_of_year'"
+    given = [bool(day_numbers), every_days is not None, day_of_month is not None, raw_date_of_year is not None]
+    if sum(given) > 1:
+        raise ValueError(f'only one of {keys} may be set')
+
+    if day_numbers:
+        return WeekdayCadence(days=day_numbers)
+    if every_days is not None:
+        return IntervalCadence(every_days=every_days)
+    if day_of_month is not None:
+        return cadence.buildMonthlyCadence(day_of_month)
+    if raw_date_of_year is not None:
+        return cadence.parseDateOfYear(raw_date_of_year)
+    raise ValueError(f'one of {keys} must be set')
 
 
 def _parseStep(raw_id: str, raw_record: object, data_path: Path) -> RecurringStep:
@@ -645,14 +679,27 @@ def _serializeTemplate(template: RecurringTask) -> dict[str, object]:
         'auto_schedule': template.auto_schedule,
         'priority': template.priority.value,
         'goal': template.goal,
-        'days': [DAY_NAMES[number] for number in sorted(template.days)],
-        'every_days': template.every_days,
+        **_serializeCadence(template.cadence),
         'deadline_after_days': template.deadline_after_days,
         'wait_for_completion': template.wait_for_completion,
         'created': template.created.isoformat(),
         'last_added': template.last_added.isoformat() if template.last_added else None,
         'next_due': template.next_due.isoformat() if template.next_due else None,
     }
+
+
+def _serializeCadence(template_cadence: Cadence) -> dict[str, object]:
+    """Serialize the cadence keys of a template record. Every key is written, the unused ones empty."""
+    unused: dict[str, object] = {'days': [], 'every_days': None, 'day_of_month': None, 'date_of_year': None}
+    match template_cadence:
+        case WeekdayCadence(days=days):
+            return {**unused, 'days': [DAY_NAMES[number] for number in sorted(days)]}
+        case IntervalCadence(every_days=every_days):
+            return {**unused, 'every_days': every_days}
+        case MonthlyCadence(day=day_of_month):
+            return {**unused, 'day_of_month': day_of_month}
+        case YearlyCadence() as yearly:
+            return {**unused, 'date_of_year': cadence.formatDateOfYear(yearly)}
 
 
 def _serializeStep(step: RecurringStep) -> dict[str, object]:

@@ -52,7 +52,9 @@ def renderDeadlinesPage(
 def _renderDeadlineRow(area: Area, entry: DeadlineEntry) -> str:
     """Render one table row: days left, task, goal, priority and planned minutes."""
     if entry.days_remaining < 0:
-        days_class, days_text = 'days overdue', f'{-entry.days_remaining}d overdue'
+        days_class, days_text = 'days due-now', f'{-entry.days_remaining}d overdue'
+    elif entry.days_remaining == 0:
+        days_class, days_text = 'days due-now', 'today'
     elif entry.days_remaining <= _SOON_DAYS:
         days_class, days_text = 'days soon', f'{entry.days_remaining}d'
     else:

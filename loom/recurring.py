@@ -1,7 +1,9 @@
-"""Materialize recurring templates into real tasks, by anchor days or by interval.
+"""Materialize recurring templates into real tasks, on calendar dates or by interval.
 
-Two cadence modes, exactly one per template: anchored ('on Mon and Thu') or interval
-('every 4 days'). A third choice cuts across both, wait_for_completion:
+A template has one cadence. An anchored cadence falls on calendar dates: weekdays ('on Mon
+and Thu'), a day of the month (a bill on the 15th) or a date of the year (a birthday on
+March 14). An interval counts days ('every 4 days'). A further choice cuts across every
+cadence, wait_for_completion:
 
     waits      at most one copy is ever open. An interval counts from the later of the
                last completion and the last spawn (shaving: you only shave once)
@@ -27,11 +29,13 @@ from collections.abc import Mapping
 from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 
-from loom import config, graph, store
+from loom import cadence, config, graph, store
 from loom.config import CONFIG
 from loom.vocabulary import (
-    DAY_NAMES,
+    AnchoredCadence,
     Area,
+    IntervalCadence,
+    MonthlyCadence,
     RecurringId,
     RecurringStep,
     RecurringTask,
@@ -41,6 +45,8 @@ from loom.vocabulary import (
     Task,
     TaskId,
     TemplateNotFoundError,
+    WeekdayCadence,
+    YearlyCadence,
 )
 
 
@@ -122,26 +128,28 @@ def listOwedOccurrences(
     """List the occurrence dates that still owe a copy.
 
     A template that waits for completion owes nothing while a copy is open, and at most
-    one date otherwise: for an interval the first date due, for anchor days the latest
-    one passed. One that does not wait owes every occurrence since its clock, at most
-    31 days back, open copies or not. An interval template that never spawned is due
+    one date otherwise: for an interval the first date due, for an anchored cadence the
+    latest one passed. One that does not wait owes every occurrence since its clock, at
+    most 31 days back, open copies or not. An interval template that never spawned is due
     today. An anchored one counts from the day before its creation. A hand-set next date
-    on an interval template replaces the clock: it is the first occurrence owed.
+    on an interval template replaces the clock. The hand-set date is the first occurrence owed.
     """
     start = _computeClockStart(template, last_done)
-    if template.every_days is not None and template.next_due is not None:
-        # a hand-set next date is itself the first occurrence: count from one interval before it
-        first_due = template.next_due - timedelta(days=template.every_days)
-        owed = _listIntervalOccurrences(template.every_days, first_due, today)
-    elif template.every_days is not None:
-        owed = _listIntervalOccurrences(template.every_days, start, today)
-    else:
-        owed = _listAnchoredOccurrences(template, start, today)
+    match template.cadence:
+        case IntervalCadence(every_days=every_days):
+            if template.next_due is not None:
+                # the hand-set date is the first occurrence. Count from one interval before that date
+                start = template.next_due - timedelta(days=every_days)
+            owed = _listIntervalOccurrences(every_days, start, today)
+            waiting_pick = owed[:1]
+        case (WeekdayCadence() | MonthlyCadence() | YearlyCadence()) as anchored:
+            if start is None:
+                start = config.computeLocalDate(template.created) - timedelta(days=1)
+            owed = _listAnchoredOccurrences(anchored, start, today)
+            waiting_pick = owed[-1:]
 
     if template.wait_for_completion:
-        if open_copy:
-            return ()
-        return owed[:1] if template.every_days is not None else owed[-1:]
+        return () if open_copy else waiting_pick
 
     floor = today - timedelta(days=_CATCHUP_DAYS)
     return tuple(day for day in owed if day > floor)
@@ -176,15 +184,12 @@ def _listIntervalOccurrences(every_days: int, start: date | None, today: date) -
     return tuple(owed)
 
 
-def _listAnchoredOccurrences(template: RecurringTask, start: date | None, today: date) -> tuple[date, ...]:
-    """List the anchor days after the clock start, up to today."""
-    if start is None:
-        start = config.computeLocalDate(template.created) - timedelta(days=1)
-
+def _listAnchoredOccurrences(anchored: AnchoredCadence, start: date, today: date) -> tuple[date, ...]:
+    """List the dates the cadence falls on after the clock start, up to today."""
     owed = []
     day = start + timedelta(days=1)
     while day <= today:
-        if day.weekday() in template.days:
+        if cadence.dueOn(anchored, day):
             owed.append(day)
         day += timedelta(days=1)
 
@@ -286,7 +291,7 @@ def _computeClockAfter(template: RecurringTask, last_occurrence: date, now: date
     occurrence, so a late spawn leaves the dates of later copies unchanged. Every other
     template counts from the spawn moment.
     """
-    if template.every_days is not None and not template.wait_for_completion:
+    if isinstance(template.cadence, IntervalCadence) and not template.wait_for_completion:
         return datetime.combine(last_occurrence, time(0), tzinfo=CONFIG.timezone).astimezone(UTC)
 
     return now
@@ -398,17 +403,12 @@ def computeNextDue(template: RecurringTask, last_done: date | None, *, open_copy
     today = config.computeLocalDate(datetime.now(UTC))
     if template.next_due is not None:
         return template.next_due
-    if template.every_days is not None:
-        start = _computeClockStart(template, last_done)
-        if template.wait_for_completion and open_copy:
-            start = max(start, today) if start is not None else today
-        return start + timedelta(days=template.every_days) if start is not None else None
 
-    if not template.days:
-        return None
-    for offset in range(1, len(DAY_NAMES) + 1):
-        candidate = today + timedelta(days=offset)
-        if candidate.weekday() in template.days:
-            return candidate
-
-    return None
+    match template.cadence:
+        case IntervalCadence(every_days=every_days):
+            start = _computeClockStart(template, last_done)
+            if template.wait_for_completion and open_copy:
+                start = max(start, today) if start is not None else today
+            return start + timedelta(days=every_days) if start is not None else None
+        case (WeekdayCadence() | MonthlyCadence() | YearlyCadence()) as anchored:
+            return cadence.findNextAnchorDay(anchored, today)

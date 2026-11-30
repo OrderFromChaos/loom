@@ -6,16 +6,20 @@ from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
 
-from loom import recurring, scheduler, store
+from loom import cadence, recurring, scheduler, store
 from loom.vocabulary import (
     DAY_NAMES,
+    Cadence,
+    CadenceError,
     GoalId,
+    IntervalCadence,
     Priority,
     RecurringId,
     RecurringStep,
     RecurringTask,
     StepId,
     TemplateNotFoundError,
+    WeekdayCadence,
 )
 from loom.web import request_fields, responses
 from loom.web.web_vocabulary import FormError, Request, Response
@@ -39,8 +43,7 @@ def handleAddTemplate(request: Request) -> Response:
         auto_schedule=False,
         priority=Priority.MEDIUM,
         goal=None,
-        days=frozenset(),
-        every_days=None,
+        cadence=IntervalCadence(every_days=1),
         deadline_after_days=None,
         wait_for_completion=False,
         created=datetime.now(UTC),
@@ -58,7 +61,7 @@ def _applyTemplateForm(form: Mapping[str, str], template: RecurringTask) -> Recu
     Raises:
         FormError: the cadence, title or another field is missing or malformed.
     """
-    days, every = _readFormCadence(form)
+    form_cadence = _readFormCadence(form)
     return replace(
         template,
         title=request_fields.readFormText(form, 'title'),
@@ -67,25 +70,39 @@ def _applyTemplateForm(form: Mapping[str, str], template: RecurringTask) -> Recu
         auto_schedule='auto_schedule' in form,
         priority=request_fields.readFormEnum(form, 'priority', Priority) if 'priority' in form else template.priority,
         goal=_readFormOptionalGoal(form),
-        days=days,
-        every_days=every,
+        cadence=form_cadence,
         deadline_after_days=_readFormOptionalDayCount(form, 'deadline_after_days'),
         wait_for_completion='wait_for_completion' in form,
     )
 
 
-def _readFormCadence(form: Mapping[str, str]) -> tuple[frozenset[int], int | None]:
-    """Read the template's cadence: anchored weekdays, or an every-N-days interval.
+def _readFormCadence(form: Mapping[str, str]) -> Cadence:
+    """Read the template's cadence: weekdays, every N days, a day of the month, or a date of the year.
 
     Raises:
-        FormError: both modes given, or neither.
+        FormError: no cadence is filled in, more than one is, or the date is out of range.
     """
     days = frozenset(index for index, name in enumerate(DAY_NAMES) if f'day_{name.lower()}' in form)
-    every = request_fields.readFormOptionalPositiveInt(form, 'every_days')
-    if bool(days) == (every is not None):
-        raise FormError('pick weekdays or an every-N-days interval, one or the other')
+    every_days = request_fields.readFormOptionalPositiveInt(form, 'every_days')
+    day_of_month = request_fields.readFormOptionalPositiveInt(form, 'day_of_month')
+    year_month = request_fields.readFormOptionalPositiveInt(form, 'year_month')
+    year_day = request_fields.readFormOptionalPositiveInt(form, 'year_day')
+    yearly = year_month is not None or year_day is not None
+    if sum([bool(days), every_days is not None, day_of_month is not None, yearly]) != 1:
+        raise FormError('pick one cadence: weekdays, every N days, a day of the month, or a date of the year')
 
-    return days, every
+    if yearly and (year_month is None or year_day is None):
+        raise FormError('a date of the year needs both a month and a day')
+
+    try:
+        if day_of_month is not None:
+            return cadence.buildMonthlyCadence(day_of_month)
+        if year_month is not None and year_day is not None:
+            return cadence.buildYearlyCadence(year_month, year_day)
+    except CadenceError as exc:
+        raise FormError(str(exc)) from exc
+
+    return IntervalCadence(every_days=every_days) if every_days is not None else WeekdayCadence(days=days)
 
 
 def _readFormOptionalGoal(form: Mapping[str, str]) -> GoalId | None:
@@ -194,8 +211,8 @@ def handleSetNextDue(request: Request) -> Response:
     """
 
     def setNextDue(template: RecurringTask) -> RecurringTask:
-        if template.every_days is None:
-            raise FormError(f'{template.title!r} runs on anchor days. Change its days to realign it')
+        if not isinstance(template.cadence, IntervalCadence):
+            raise FormError(f'{template.title!r} falls on calendar dates. Change its cadence to realign it')
         return replace(template, next_due=request_fields.readFormDate(request.form, 'next_due'))
 
     return _handleTemplateChange(request, setNextDue)

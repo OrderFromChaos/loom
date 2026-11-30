@@ -151,7 +151,10 @@ def testShortestFirstTakesTheEarliestTime() -> None:
 
 
 def testSortIntoBucketsOrdersEachBucket() -> None:
-    """Each task goes to the first bucket that matches. At risk comes before not yet doable."""
+    """Each task goes to the first bucket that matches. At risk comes before not yet doable.
+
+    In the quickest bucket, tasks sort by deadline, undeadlined last, then by estimate.
+    """
     later = _BASE + timedelta(days=1)
     tasks = (
         replace(_buildFixedCandidate('t_unestmtd'), estimate_minutes=None),
@@ -159,16 +162,20 @@ def testSortIntoBucketsOrdersEachBucket() -> None:
         replace(_buildFixedCandidate('t_defrdtsk'), estimate_minutes=5, not_before=later),
         replace(_buildFixedCandidate('t_longtask'), estimate_minutes=90),
         replace(_buildFixedCandidate('t_quicktsk'), estimate_minutes=10),
+        replace(_buildFixedCandidate('t_duelater'), estimate_minutes=5, deadline=later.date() + timedelta(days=1)),
+        replace(_buildFixedCandidate('t_duesoonr'), estimate_minutes=60, deadline=later.date()),
     )
 
     buckets = scheduler.sortIntoBuckets(tasks, frozenset({TaskId('t_riskdefr')}), _BASE)
 
     assert [task.id for task in buckets.at_risk] == ['t_riskdefr']
-    assert [task.id for task in buckets.quickest] == ['t_quicktsk', 't_longtask']
+    assert [task.id for task in buckets.quickest] == ['t_duesoonr', 't_duelater', 't_quicktsk', 't_longtask']
     assert [task.id for task in buckets.not_yet] == ['t_defrdtsk']
     assert [task.id for task in buckets.unestimated] == ['t_unestmtd']
     assert [task.id for task in buckets.listPlacementQueue()] == [
         't_riskdefr',
+        't_duesoonr',
+        't_duelater',
         't_quicktsk',
         't_longtask',
         't_defrdtsk',
@@ -176,11 +183,19 @@ def testSortIntoBucketsOrdersEachBucket() -> None:
 
 
 def testAtRiskTaskJumpsTheShortestQueue() -> None:
-    """A long deadlined task that shortest-first would starve is moved ahead and fits."""
+    """A deferred task due today is moved ahead of the doable-now tasks and fits.
+
+    Placed behind the doable-now tasks, the deferred task would end after the deadline.
+    """
     due_today = _BASE.astimezone(CONFIG.timezone).date()
-    long_due = replace(_buildFixedCandidate('t_longdue1'), estimate_minutes=120, deadline=due_today)
-    quick = replace(_buildFixedCandidate('t_quicktsk'), estimate_minutes=30)
-    slot = Slot(start=_BASE, end=_BASE + timedelta(hours=2))
+    long_due = replace(
+        _buildFixedCandidate('t_longdue1'),
+        estimate_minutes=120,
+        deadline=due_today,
+        not_before=_BASE + timedelta(hours=1),
+    )
+    quick = replace(_buildFixedCandidate('t_quicktsk'), estimate_minutes=90)
+    slot = Slot(start=_BASE, end=_BASE + timedelta(hours=3))
 
     ordered = scheduler.placeInOrder((long_due, quick), (slot,), order=TaskOrder.SHORTEST, now=_BASE)
 

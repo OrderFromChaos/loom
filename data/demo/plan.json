@@ -1,67 +1,60 @@
 {
   "format": 1,
-  "generated": "2026-10-13T07:04:14.966295+00:00",
+  "generated": "2026-11-28T08:02:42.649653+00:00",
   "blocks": [
     {
-      "task": "t_eytw7qwp",
-      "start": "2026-10-13T16:00:00+00:00",
-      "end": "2026-10-13T16:05:00+00:00",
-      "chunk": 1,
-      "chunks": 1
-    },
-    {
-      "task": "t_done4opx",
-      "start": "2026-10-13T16:05:00+00:00",
-      "end": "2026-10-13T16:15:00+00:00",
+      "task": "t_r6gi26ec",
+      "start": "2026-11-28T17:00:00+00:00",
+      "end": "2026-11-28T17:05:00+00:00",
       "chunk": 1,
       "chunks": 1
     },
     {
       "task": "t_prreview",
-      "start": "2026-10-13T16:15:00+00:00",
-      "end": "2026-10-13T17:00:00+00:00",
+      "start": "2026-11-28T17:05:00+00:00",
+      "end": "2026-11-28T17:50:00+00:00",
       "chunk": 1,
       "chunks": 1
     },
     {
       "task": "t_9m2xw4ab",
-      "start": "2026-10-13T17:00:00+00:00",
-      "end": "2026-10-13T17:30:00+00:00",
+      "start": "2026-11-28T17:50:00+00:00",
+      "end": "2026-11-28T18:20:00+00:00",
       "chunk": 1,
       "chunks": 1
     },
     {
       "task": "t_deckbild",
-      "start": "2026-10-13T17:30:00+00:00",
-      "end": "2026-10-13T19:00:00+00:00",
+      "start": "2026-11-28T18:20:00+00:00",
+      "end": "2026-11-28T19:50:00+00:00",
       "chunk": 1,
       "chunks": 2
     },
     {
       "task": "t_deckbild",
-      "start": "2026-10-13T19:00:00+00:00",
-      "end": "2026-10-13T20:30:00+00:00",
+      "start": "2026-11-28T19:50:00+00:00",
+      "end": "2026-11-28T21:20:00+00:00",
       "chunk": 2,
       "chunks": 2
     },
     {
       "task": "t_gymtueth",
-      "start": "2026-10-13T20:30:00+00:00",
-      "end": "2026-10-13T22:00:00+00:00",
+      "start": "2026-11-28T21:20:00+00:00",
+      "end": "2026-11-28T22:50:00+00:00",
       "chunk": 1,
       "chunks": 1
     },
     {
       "task": "t_4krxap6q",
-      "start": "2026-10-13T22:00:00+00:00",
-      "end": "2026-10-13T22:15:00+00:00",
+      "start": "2026-11-28T22:50:00+00:00",
+      "end": "2026-11-28T23:05:00+00:00",
       "chunk": 1,
       "chunks": 1
     },
     {
       "task": "t_handmade",
-      "start": "2026-10-13T22:15:00+00:00",
-      "end": "2026-10-13T22:40:00+00:00",
+      "start": "2026-11-28T23:05:00+00:00",
+      "end": "2026-11-28T23:30:00+00:00",
       "chunk": 1,
       "chunks": 1
     }
@@ -129,6 +122,86 @@
     },
     {
       "task": "t_7tt7zqya",
+      "reason": "misses-deadline"
+    },
+    {
+      "task": "t_eytw7qwp",
+      "reason": "misses-deadline"
+    },
+    {
+      "task": "t_done4opx",
+      "reason": "misses-deadline"
+    },
+    {
+      "task": "t_sro662g4",
+      "reason": "misses-deadline"
+    },
+    {
+      "task": "t_v22nh42p",
+      "reason": "misses-deadline"
+    },
+    {
+      "task": "t_5tzgub6x",
+      "reason": "misses-deadline"
+    },
+    {
+      "task": "t_vyo7drj7",
+      "reason": "misses-deadline"
+    },
+    {
+      "task": "t_yquw43ob",
+      "reason": "misses-deadline"
+    },
+    {
+      "task": "t_otg4lvnw",
+      "reason": "misses-deadline"
+    },
+    {
+      "task": "t_d4deef2m",
+      "reason": "misses-deadline"
+    },
+    {
+      "task": "t_aawqofnf",
+      "reason": "misses-deadline"
+    },
+    {
+      "task": "t_3xwccn67",
+      "reason": "misses-deadline"
+    },
+    {
+      "task": "t_cw6n7lpb",
+      "reason": "misses-deadline"
+    },
+    {
+      "task": "t_ygqg4hyh",
+      "reason": "misses-deadline"
+    },
+    {
+      "task": "t_jjou232t",
+      "reason": "misses-deadline"
+    },
+    {
+      "task": "t_yrihgmxu",
+      "reason": "misses-deadline"
+    },
+    {
+      "task": "t_2jtbpj6f",
+      "reason": "misses-deadline"
+    },
+    {
+      "task": "t_frogxw34",
+      "reason": "misses-deadline"
+    },
+    {
+      "task": "t_zxr2dl2v",
+      "reason": "misses-deadline"
+    },
+    {
+      "task": "t_mjuvwb2y",
+      "reason": "misses-deadline"
+    },
+    {
+      "task": "t_cb654mru",
       "reason": "misses-deadline"
     }
   ],

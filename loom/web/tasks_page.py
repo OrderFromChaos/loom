@@ -418,8 +418,8 @@ def _renderTaskSummary(context: _PageContext, task: Task) -> str:
     if task.not_before is not None and graph.stillOpen(task) and task.not_before > context.now:
         badges.append(f'<span class="badge not-before">from {_formatLocalMoment(task.not_before)}</span>')
     if task.deadline is not None:
-        overdue = ' overdue' if task.deadline < context.today else ''
-        badges.append(f'<span class="badge deadline{overdue}">due {task.deadline.isoformat()}</span>')
+        due_now = ' due-now' if task.deadline <= context.today else ''
+        badges.append(f'<span class="badge deadline{due_now}">due {task.deadline.isoformat()}</span>')
     if task.status is Status.BLOCKED:
         badges.append('<span class="badge waiting">waiting</span>')
     if task.status is Status.IN_PROGRESS:

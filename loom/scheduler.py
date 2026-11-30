@@ -102,22 +102,23 @@ def selectCandidates(tasks: Mapping[TaskId, Task], order: TaskOrder) -> Selectio
 def _computeSchedulingKey(task: Task, order: TaskOrder) -> _SchedulingKey:
     """Compute the placement order key. The task with the smaller key is placed first, in the earlier free time.
 
-    DEADLINE: deadlined tasks by deadline, then priority, age, id. SHORTEST: fewest
-    estimated minutes first (unestimated last), ties broken as DEADLINE.
+    Deadlined tasks sort first, soonest deadline first. Ties sort by priority, then age,
+    then id. Under SHORTEST, fewer estimated minutes sort first among ties, before
+    priority, and an unestimated task sorts last.
     """
-    by_deadline = (
+    match order:
+        case TaskOrder.DEADLINE:
+            minutes = 0
+        case TaskOrder.SHORTEST:
+            minutes = task.estimate_minutes if task.estimate_minutes is not None else sys.maxsize
+    return (
         task.deadline is None,
         task.deadline or date.max,
+        minutes,
         task.priority.computeSortRank(),
         task.created,
         task.id,
     )
-    match order:
-        case TaskOrder.DEADLINE:
-            return (0, *by_deadline)
-        case TaskOrder.SHORTEST:
-            minutes = task.estimate_minutes if task.estimate_minutes is not None else sys.maxsize
-            return (minutes, *by_deadline)
 
 
 def placeInOrder(
@@ -270,7 +271,7 @@ def sortIntoBuckets(tasks: Iterable[Task], at_risk: frozenset[TaskId], now: date
 
 
 # dataclasses do not compare with <. The sort key stays a tuple
-_SchedulingKey = tuple[int, bool, date, int, datetime, TaskId]
+_SchedulingKey = tuple[bool, date, int, int, datetime, TaskId]
 
 
 @dataclass(frozen=True)

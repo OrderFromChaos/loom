@@ -2,6 +2,10 @@
 
 :root {
   color-scheme: dark;
+  /* where a row's tick box starts: summary padding 0.2 + caret 0.7 + gap 0.4 */
+  --tick-inset: 1.3rem;
+  /* where a child row starts inside .children: margin 1.1 + rule 1px + padding 0.7 */
+  --child-inset: calc(1.8rem + 1px);
   --bg: #0d1117;
   --panel: #161b22;
   --line: #30363d;
@@ -243,7 +247,10 @@ details.task[open] > summary > .sub-count { display: none; }
   padding: 0 0.4rem; border: 1px solid transparent; border-radius: 4px; line-height: 1.4;
 }
 .row-toggle:hover { border-color: var(--line); color: var(--text); }
-details.task > .panel { display: none; margin: 0.2rem 0 0.25rem 2.1rem; }
+/* add lines and edit panels start where the tick boxes of their rows start */
+details.task > .panel { display: none; margin: 0.2rem 0 0.25rem var(--tick-inset); }
+details.task > .child-adder { margin-left: calc(var(--child-inset) + var(--tick-inset)); }
+details.goal > .add-form { margin-left: var(--tick-inset); }
 details.task > .edit-state:checked ~ .edit-panel { display: block; }
 details.task > .add-state:checked ~ .child-adder { display: block; }
 .children:empty { display: none; }
@@ -258,7 +265,7 @@ details.task > .add-state:checked ~ .child-adder { display: block; }
 }
 .badge.deadline { color: #d29922; border-color: #d29922; }
 .badge.not-before { color: var(--accent); border-color: var(--accent); }
-.badge.deadline.overdue { color: var(--danger); border-color: var(--danger); }
+.badge.deadline.due-now { color: var(--danger); border-color: var(--danger); }
 .badge.auto { color: var(--accent); border-color: var(--accent); }
 .badge.dep-blocked, .badge.waiting { color: var(--danger); border-color: var(--danger); }
 .badge.doing { color: #3fb950; border-color: #3fb950; }
@@ -271,14 +278,14 @@ details.task > .add-state:checked ~ .child-adder { display: block; }
 .chip-x { background: none; border: none; color: var(--danger); cursor: pointer; }
 .notes { color: var(--muted); font-size: 0.8rem; margin: 0.1rem 0 0.3rem; }
 details.edit { font-size: 0.85rem; }
-.recurring-card > .panel { display: none; margin: 0.2rem 0 0.25rem 1rem; }
+.recurring-card > .panel { display: none; margin: 0.2rem 0 0.25rem var(--tick-inset); }
 .recurring-card > .add-state:checked ~ .child-adder { display: block; }
 .steps:empty { display: none; }
 details.edit > summary { cursor: pointer; color: var(--muted); }
 .edit-form, .dep-form { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; margin: 0.4rem 0; }
 .add-form { display: flex; gap: 0.4rem; align-items: center; margin: 0.25rem 0; }
 .add-form input[name='title'] { min-width: 16rem; }
-.add-form .minutes { width: 4.5rem; }
+.minutes { width: 4.5rem; }
 .check { display: inline-flex; align-items: center; gap: 0.25rem; }
 .cycle { color: var(--danger); font-weight: 600; margin: 0.2rem 0; }
 
@@ -311,4 +318,4 @@ table.deadlines th, table.deadlines td {
 table.deadlines th { color: var(--muted); font-weight: 500; font-size: 0.8rem; }
 .days { font-variant-numeric: tabular-nums; }
 .days.soon { color: #d29922; font-weight: 700; }
-.days.overdue { color: var(--danger); font-weight: 700; }
+.days.due-now { color: var(--danger); font-weight: 700; }
