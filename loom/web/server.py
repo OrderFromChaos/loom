@@ -1,11 +1,12 @@
-"""HTTP plumbing: the route table, dispatch, and the single-threaded server.
+"""HTTP plumbing: the route table, dispatch, and the server.
 
-Zero cache: every GET re-reads the data files through the store's parse gate. An edit
-made by hand or by an LLM is on the next refresh, and a malformed file gets an error
-page with the file's path. Mutations are plain form POSTs answered with 303 redirects,
-and every task-mutating route re-plans its area before redirecting. The server is
-single-threaded: requests run one at a time, so a read-modify-write never interleaves
-with another request.
+Zero cache: every GET re-reads the data files through the store's parse gate. An edit made by hand or by an LLM is on
+the next refresh, and a malformed file gets an error page with the file's path. Mutations are plain form POSTs answered
+with 303 redirects, and a route that changes tasks re-plans the area before the redirect.
+
+Each connection is read on a separate thread. A browser can open a connection and leave the connection idle, and an idle
+connection blocks only the thread that reads the connection. Route handlers and housekeeping run one at a time under
+`_REQUEST_LOCK`, so a read-modify-write doesn't interleave with another request.
 """
 
 from __future__ import annotations
@@ -14,10 +15,11 @@ import logging
 import os
 import re
 import sys
+import threading
 import time as clock
 from datetime import UTC, datetime
 from http import HTTPMethod, HTTPStatus
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qsl, urlsplit
 
 from loom import config
@@ -37,8 +39,10 @@ from loom.web.web_vocabulary import FormError, Request, Response, RouteHandler
 
 _LISTEN_HOST = '127.0.0.1'
 _HOUSEKEEPING_SECONDS = 300
+_CONNECTION_TIMEOUT_SECONDS = 30
 
 LOG = logging.getLogger('loom')
+_REQUEST_LOCK = threading.Lock()
 
 _HOME_AREA = Area('work')  # where GET / redirects, set by serveForever from the CLI
 _PORT = 0  # the listening port, set by serveForever. A settings restart reuses it
@@ -47,20 +51,23 @@ _PORT = 0  # the listening port, set by serveForever. A settings restart reuses 
 def serveForever(home: Area, port: int) -> int:
     """Serve requests and, between them, keep recurring copies spawned in every area.
 
-    Housekeeping runs at startup and then every five minutes in this same thread, so a
-    copy appears on its day without anyone opening the page, and requests and
-    housekeeping still never interleave.
+    Housekeeping runs at startup and then every `_HOUSEKEEPING_SECONDS`, so a copy appears on the date of the occurrence
+    without anyone opening the page.
     """
     global _HOME_AREA, _PORT
     _HOME_AREA = home
     _PORT = port
-    server = HTTPServer((_LISTEN_HOST, port), _Handler)
+    server = ThreadingHTTPServer((_LISTEN_HOST, port), _Handler)
+    # server_close() joins the threads of open connections by default. Skip the join, so Ctrl-C doesn't wait for an idle
+    # connection to time out
+    server.block_on_close = False
     LOG.info('server.listening', extra={'url': f'http://{_LISTEN_HOST}:{port}/', 'home': home})
     try:
         next_housekeeping = 0.0
         while True:
             if clock.monotonic() >= next_housekeeping:
-                _housekeep(datetime.now(UTC))
+                with _REQUEST_LOCK:
+                    _housekeep(datetime.now(UTC))
                 next_housekeeping = clock.monotonic() + _HOUSEKEEPING_SECONDS
             server.timeout = max(0.0, next_housekeeping - clock.monotonic())
             server.handle_request()
@@ -95,33 +102,34 @@ def _dispatch(handler: _Handler, method: HTTPMethod) -> None:
         if route_method is not method or matched is None:
             continue
         request = Request(match=matched, query=query, form=form, home_area=_HOME_AREA)
-        try:
-            response = route_handler(request)
-        except FormError as exc:
-            response = responses.buildErrorPage(HTTPStatus.BAD_REQUEST, 'That form did not parse', str(exc))
-        except ConfigError as exc:
-            # a POST that edits loom.toml raises ConfigError for a bad value, and the file is unchanged
-            if method is HTTPMethod.POST:
+        with _REQUEST_LOCK:
+            try:
+                response = route_handler(request)
+            except FormError as exc:
                 response = responses.buildErrorPage(HTTPStatus.BAD_REQUEST, 'That form did not parse', str(exc))
-            else:
-                heading = 'loom.toml did not parse'
+            except ConfigError as exc:
+                # a ConfigError on a POST is a rejected form value. Answer the POST as a form error
+                if method is HTTPMethod.POST:
+                    response = responses.buildErrorPage(HTTPStatus.BAD_REQUEST, 'That form did not parse', str(exc))
+                else:
+                    heading = 'loom.toml did not parse'
+                    response = responses.buildErrorPage(HTTPStatus.INTERNAL_SERVER_ERROR, heading, str(exc))
+            except StoreConflictError as exc:
+                message = f'{exc}. Go back, refresh, and retry.'
+                response = responses.buildErrorPage(HTTPStatus.CONFLICT, 'The file changed under us', message)
+            except StoreError as exc:
+                heading = 'A data file did not parse'
                 response = responses.buildErrorPage(HTTPStatus.INTERNAL_SERVER_ERROR, heading, str(exc))
-        except StoreConflictError as exc:
-            message = f'{exc}. Go back, refresh, and retry.'
-            response = responses.buildErrorPage(HTTPStatus.CONFLICT, 'The file changed under us', message)
-        except StoreError as exc:
-            heading = 'A data file did not parse'
-            response = responses.buildErrorPage(HTTPStatus.INTERNAL_SERVER_ERROR, heading, str(exc))
-        _send(handler, response)
-        if response.restart:
-            # exec replaces this process in place, so the new CONFIG loads and the
-            # listening socket reopens on the same port a moment later
-            handler.wfile.flush()
-            LOG.info('server.restarting', extra={'reason': 'settings saved'})
-            os.execv(
-                sys.executable,
-                [sys.executable, '-m', 'loom', 'serve', '--area', _HOME_AREA, '--port', str(_PORT)],
-            )
+            _send(handler, response)
+            if response.restart:
+                # exec replaces this process in place, so the new CONFIG loads and the listening socket reopens on the
+                # same port a moment later
+                handler.wfile.flush()
+                LOG.info('server.restarting', extra={'reason': 'settings saved'})
+                os.execv(
+                    sys.executable,
+                    [sys.executable, '-m', 'loom', 'serve', '--area', _HOME_AREA, '--port', str(_PORT)],
+                )
         return
 
     message = f'no route for {method.value} {split.path}'
@@ -194,6 +202,10 @@ _ROUTES: tuple[_Route, ...] = (
 
 
 class _Handler(BaseHTTPRequestHandler):
+    # StreamRequestHandler.setup() sets this timeout on the socket, and handle_one_request() closes a connection idle
+    # this long
+    timeout = _CONNECTION_TIMEOUT_SECONDS
+
     def do_GET(self) -> None:  # noqa: N802  # pylint: disable=invalid-name  # http.server's contract
         _dispatch(self, HTTPMethod.GET)
 

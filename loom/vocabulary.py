@@ -27,6 +27,9 @@ Color = NewType('Color', str)
 Area = NewType('Area', str)  # a data area name. The [areas.*] tables of loom.toml define the set
 
 DAY_NAMES = ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')  # index = datetime.weekday()
+# fmt: off
+MONTH_NAMES = ('Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec')  # index = month - 1
+# fmt: on
 MINUTES_PER_HOUR = 60
 MINUTES_PER_DAY = 24 * MINUTES_PER_HOUR
 
@@ -64,7 +67,7 @@ class Reason(Enum):
 
 class TaskOrder(Enum):
     DEADLINE = 'deadline'  # deadlined tasks first, then priority: the default
-    SHORTEST = 'shortest-first'  # least estimated time first: quick wins before long haul
+    SHORTEST = 'shortest-first'  # soonest deadline, then least estimated time: quick wins before long haul
 
 
 class EventKind(Enum):
@@ -117,6 +120,32 @@ class Preferences:
 
 
 @dataclass(frozen=True)
+class WeekdayCadence:
+    days: frozenset[int]  # weekday numbers, Monday = 0. The set is never empty
+
+
+@dataclass(frozen=True)
+class IntervalCadence:
+    every_days: int
+
+
+@dataclass(frozen=True)
+class MonthlyCadence:
+    day: int  # 1 to 31. In a shorter month, the cadence falls on the month's last day
+
+
+@dataclass(frozen=True)
+class YearlyCadence:
+    month: int  # 1 to 12
+    day: int  # February 29 falls on February 28 outside leap years
+
+
+# an anchored cadence falls on calendar dates. An interval counts days from the template's clock
+AnchoredCadence = WeekdayCadence | MonthlyCadence | YearlyCadence
+Cadence = IntervalCadence | AnchoredCadence
+
+
+@dataclass(frozen=True)
 class RecurringTask:
     id: RecurringId
     title: str
@@ -125,8 +154,7 @@ class RecurringTask:
     auto_schedule: bool
     priority: Priority
     goal: GoalId | None  # the goal of each spawned copy
-    days: frozenset[int]  # anchored weekday numbers, Monday = 0. Empty in interval mode
-    every_days: int | None  # interval mode: days between occurrences. None in anchored mode
+    cadence: Cadence
     deadline_after_days: int | None  # a copy's deadline is its occurrence date plus this. None: no deadline
     wait_for_completion: bool  # True: one open copy at most, and an interval restarts at completion
     created: datetime
@@ -214,7 +242,7 @@ class TasksByBucket:
     """The four buckets of the standard ADHD ordering, listed and placed top to bottom."""
 
     at_risk: tuple[Task, ...]  # deadline at risk, soonest deadline first
-    quickest: tuple[Task, ...]  # doable now, fewest estimated minutes first
+    quickest: tuple[Task, ...]  # doable now, soonest deadline first, then fewest estimated minutes
     not_yet: tuple[Task, ...]  # not_before still ahead, soonest first
     unestimated: tuple[Task, ...]  # no estimate: listed, never placed, in input order
 
@@ -309,6 +337,10 @@ class StoreError(RuntimeError):
 
 class StoreConflictError(StoreError):
     """The file changed on disk after this Store loaded it."""
+
+
+class CadenceError(RuntimeError):
+    """A month, a day of the month or a date of the year is out of range."""
 
 
 class TemplateNotFoundError(RuntimeError):

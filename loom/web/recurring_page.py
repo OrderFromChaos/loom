@@ -9,15 +9,19 @@ in the tasks tree, and this page has only an open-copy count for them.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 
 from loom import config, graph, recurring
 from loom.vocabulary import (
     DAY_NAMES,
+    MONTH_NAMES,
     Area,
+    Cadence,
     Goal,
     GoalId,
+    IntervalCadence,
+    MonthlyCadence,
     Priority,
     RecurringId,
     RecurringStep,
@@ -26,6 +30,8 @@ from loom.vocabulary import (
     StepIndex,
     Task,
     TaskId,
+    WeekdayCadence,
+    YearlyCadence,
 )
 from loom.web import page_shell
 from loom.web.web_vocabulary import View
@@ -81,10 +87,7 @@ def _renderTemplateCard(
     waits for completion and a copy is already open, because that would be a second copy.
     """
     goal = context.goals.get(template.goal) if template.goal is not None else None
-    if template.every_days is not None:
-        badges = [f'<span class="badge">every {template.every_days}d</span>']
-    else:
-        badges = [f'<span class="badge">on {_formatDays(template.days)}</span>']
+    badges = [f'<span class="badge">{_formatCadence(template.cadence)}</span>']
     if template.deadline_after_days is not None:
         badges.append(f'<span class="badge deadline">due +{template.deadline_after_days}d</span>')
     if template.estimate_minutes is not None:
@@ -101,10 +104,10 @@ def _renderTemplateCard(
         badges.append('<span class="badge stale-badge">due now</span>')
     else:
         due = recurring.computeNextDue(template, last_done, open_copy=open_copies > 0)
-        if due is not None and template.every_days is not None:
+        if due is not None and isinstance(template.cadence, IntervalCadence):
             badges.append(_renderNextDueForm(context, template, due))
         elif due is not None and not (template.wait_for_completion and open_copies):
-            # anchor days with a waiting copy open: nothing spawns until it is done
+            # a waiting anchored template is not spawned again until the open copy is done
             badges.append(f'<span class="badge">next {due.isoformat()}</span>')
 
     template_path = f'/{context.area}/recurring/{template.id}'
@@ -231,7 +234,6 @@ def _renderTemplateEditPanel(context: _RecurringContext, template: RecurringTask
     """Render the collapsed edit panel: the task-like fields plus cadence, then delete."""
     template_path = f'/{context.area}/recurring/{template.id}'
     estimate = template.estimate_minutes if template.estimate_minutes is not None else ''
-    every_days = template.every_days if template.every_days is not None else ''
     deadline_after = template.deadline_after_days if template.deadline_after_days is not None else ''
     checked = ' checked' if template.auto_schedule else ''
     waits = ' checked' if template.wait_for_completion else ''
@@ -253,9 +255,7 @@ def _renderTemplateEditPanel(context: _RecurringContext, template: RecurringTask
         f'<label>title <input type="text" name="title" required value="{page_shell.escapeHtml(template.title)}">'
         f'</label>'
         f'<label>notes <input type="text" name="notes" value="{page_shell.escapeHtml(template.notes)}"></label>'
-        f'<span class="day-picker">{_renderDayCheckboxes(template.days)}</span>'
-        f'<label>or every <input type="number" name="every_days" min="1" '
-        f'value="{every_days}" class="minutes"> days</label>'
+        f'{_renderCadenceFields(template.cadence)}'
         f'<label>deadline after <input type="number" name="deadline_after_days" min="0" '
         f'value="{deadline_after}" class="minutes"> days</label>'
         f'<label>minutes <input type="number" name="estimate_minutes" min="1" '
@@ -276,9 +276,7 @@ def _renderTemplateAddForm(context: _RecurringContext) -> str:
         f'<section class="goal add-goal"><form method="post" action="/{context.area}/recurring/add" class="edit-form">'
         f'<input type="hidden" name="return_to" value="{page_shell.escapeHtml(context.here)}">'
         f'<input type="text" name="title" placeholder="new recurring task" required>'
-        f'<span class="day-picker">{_renderDayCheckboxes(frozenset())}</span>'
-        f'<label>or every <input type="number" name="every_days" min="1" placeholder="&mdash;" '
-        f'class="minutes"> days</label>'
+        f'{_renderCadenceFields(None)}'
         f'<label>deadline after <input type="number" name="deadline_after_days" min="0" '
         f'placeholder="&mdash;" class="minutes"> days</label>'
         f'<label>minutes <input type="number" name="estimate_minutes" min="1" '
@@ -289,6 +287,60 @@ def _renderTemplateAddForm(context: _RecurringContext) -> str:
         f'wait to spawn until completion</label>'
         f'<button class="button">Add</button></form></section>'
     )
+
+
+def _renderCadenceFields(template_cadence: Cadence | None) -> str:
+    """Render the four cadence choices with the template's cadence filled in.
+
+    With a None cadence, every field is blank.
+    """
+    fields = _readCadenceFields(template_cadence)
+    months = (('', '\u2014'), *((str(number), name) for number, name in enumerate(MONTH_NAMES, start=1)))
+    return (
+        f'<span class="day-picker">{_renderDayCheckboxes(fields.days)}</span>'
+        f'<label>or every <input type="number" name="every_days" min="1" value="{fields.every_days}" '
+        f'placeholder="&mdash;" class="minutes"> days</label>'
+        f'<label>or monthly on day <input type="number" name="day_of_month" min="1" max="31" '
+        f'value="{fields.day_of_month}" placeholder="&mdash;" class="minutes"></label>'
+        f'<label>or yearly on <select name="year_month">{page_shell.renderOptions(months, fields.year_month)}</select> '
+        f'<input type="number" name="year_day" min="1" max="31" value="{fields.year_day}" '
+        f'placeholder="&mdash;" class="minutes"></label>'
+    )
+
+
+def _readCadenceFields(template_cadence: Cadence | None) -> _CadenceFields:
+    blank = _CadenceFields(days=frozenset(), every_days='', day_of_month='', year_month='', year_day='')
+    match template_cadence:
+        case None:
+            return blank
+        case WeekdayCadence(days=days):
+            return replace(blank, days=days)
+        case IntervalCadence(every_days=every_days):
+            return replace(blank, every_days=str(every_days))
+        case MonthlyCadence(day=day_of_month):
+            return replace(blank, day_of_month=str(day_of_month))
+        case YearlyCadence(month=month, day=day_of_month):
+            return replace(blank, year_month=str(month), year_day=str(day_of_month))
+
+
+def _formatCadence(template_cadence: Cadence) -> str:
+    match template_cadence:
+        case WeekdayCadence(days=days):
+            return f'on {_formatDays(days)}'
+        case IntervalCadence(every_days=every_days):
+            return f'every {every_days}d'
+        case MonthlyCadence(day=day_of_month):
+            return f'monthly on the {_formatOrdinal(day_of_month)}'
+        case YearlyCadence(month=month, day=day_of_month):
+            return f'yearly on {MONTH_NAMES[month - 1]} {day_of_month}'
+
+
+def _formatOrdinal(number: int) -> str:
+    # 11th, 12th and 13th take th, unlike 1st, 2nd and 3rd
+    if number % 100 in {11, 12, 13}:
+        return f'{number}th'
+
+    return f'{number}{({1: "st", 2: "nd", 3: "rd"}).get(number % 10, "th")}'
 
 
 def _renderDayCheckboxes(selected: frozenset[int]) -> str:
@@ -313,6 +365,15 @@ def _renderGoalSelect(goals: Mapping[GoalId, Goal], selected: GoalId | None) -> 
 
 
 ### vocabulary #########################################################################
+
+
+@dataclass(frozen=True)
+class _CadenceFields:
+    days: frozenset[int]  # the checked weekday boxes
+    every_days: str  # each str field is an input's value, blank for a cadence of another kind
+    day_of_month: str
+    year_month: str
+    year_day: str
 
 
 @dataclass(frozen=True)

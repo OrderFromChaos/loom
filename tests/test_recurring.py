@@ -1,4 +1,4 @@
-"""Occurrence math for recurring templates, anchored and interval modes.
+"""Occurrence math for recurring templates: weekdays, intervals, days of the month and dates of the year.
 
 Run from the project root, where loom.toml lives:
 
@@ -7,7 +7,9 @@ Run from the project root, where loom.toml lives:
 
 from __future__ import annotations
 
+import calendar
 import contextlib
+import json
 import tempfile
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
@@ -17,11 +19,14 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from loom import graph, recurring, store, triage
+from loom import cadence, graph, recurring, store, triage
 from loom.config import CONFIG
 from loom.store import Store
 from loom.vocabulary import (
     Area,
+    Cadence,
+    IntervalCadence,
+    MonthlyCadence,
     Priority,
     RecurringId,
     RecurringStep,
@@ -30,6 +35,8 @@ from loom.vocabulary import (
     StepId,
     StoreError,
     TaskId,
+    WeekdayCadence,
+    YearlyCadence,
 )
 
 
@@ -52,8 +59,7 @@ def _buildTemplate(
         auto_schedule=True,
         priority=Priority.MEDIUM,
         goal=None,
-        days=days,
-        every_days=every_days,
+        cadence=IntervalCadence(every_days=every_days) if every_days is not None else WeekdayCadence(days=days),
         deadline_after_days=2,
         wait_for_completion=every_days is not None,
         created=created,
@@ -152,7 +158,7 @@ def testNextDueLandsOnAnAnchorWithinAWeek() -> None:
     due = recurring.computeNextDue(template, None, open_copy=False)
 
     assert due is not None
-    assert due.weekday() in template.days
+    assert due.weekday() in {_MONDAY, _THURSDAY}
     assert 1 <= (due - datetime.now(UTC).astimezone(CONFIG.timezone).date()).days <= 7
 
 
@@ -383,19 +389,35 @@ def _buildOwedScenarioStrategy(draw: st.DrawFn) -> _OwedScenario:
     today = created_day + timedelta(days=draw(st.integers(0, 150)))
     span = (today - created_day).days
     added_offset = draw(st.none() | st.integers(0, span))
-    every_days = draw(st.none() | st.integers(1, 30))
-    days = frozenset() if every_days is not None else draw(st.frozensets(st.integers(0, 6), min_size=1))
     last_added = None if added_offset is None else _computeLocalNoon(created_day + timedelta(days=added_offset))
     template = replace(
-        _buildTemplate(days, _computeLocalNoon(created_day), last_added, every_days=every_days),
+        _buildTemplate(frozenset({_MONDAY}), _computeLocalNoon(created_day), last_added),
+        cadence=draw(_buildCadenceStrategy()),
         wait_for_completion=draw(st.booleans()),
     )
-    if every_days is not None and draw(st.booleans()):
+    if isinstance(template.cadence, IntervalCadence) and draw(st.booleans()):
         template = replace(template, next_due=today + timedelta(days=draw(st.integers(-20, 20))))
 
     done_offset = draw(st.none() | st.integers(0, span))
     last_done = None if done_offset is None else created_day + timedelta(days=done_offset)
     return _OwedScenario(template=template, today=today, last_done=last_done, open_copy=draw(st.booleans()))
+
+
+def _buildCadenceStrategy() -> st.SearchStrategy[Cadence]:
+    # 2000 is a leap year, so a yearly February 29 is drawn too
+    yearly = st.integers(1, 12).flatmap(
+        lambda month: st.builds(
+            YearlyCadence,
+            month=st.just(month),
+            day=st.integers(1, calendar.monthrange(2000, month)[1]),
+        ),
+    )
+    return st.one_of(
+        st.builds(IntervalCadence, every_days=st.integers(1, 30)),
+        st.builds(WeekdayCadence, days=st.frozensets(st.integers(0, 6), min_size=1)),
+        st.builds(MonthlyCadence, day=st.integers(1, 31)),
+        yearly,
+    )
 
 
 @given(scenario=_buildOwedScenarioStrategy())
@@ -412,11 +434,12 @@ def testOwedOccurrencesKeepTheirInvariants(scenario: _OwedScenario) -> None:
             assert owed == ()
     else:
         assert all((today - day).days < 31 for day in owed)
-    if template.every_days is None:
-        assert all(day.weekday() in template.days for day in owed)
-    elif not template.wait_for_completion and template.next_due is None:
-        gaps = [(later - earlier).days for earlier, later in zip(owed, owed[1:], strict=False)]
-        assert all(gap == template.every_days for gap in gaps)
+    if isinstance(template.cadence, IntervalCadence):
+        if not template.wait_for_completion and template.next_due is None:
+            gaps = [(later - earlier).days for earlier, later in zip(owed, owed[1:], strict=False)]
+            assert all(gap == template.cadence.every_days for gap in gaps)
+    else:
+        assert all(cadence.dueOn(template.cadence, day) for day in owed)
     if template.last_added is not None and template.next_due is None:
         assert all(day > template.last_added.astimezone(CONFIG.timezone).date() for day in owed)
 
@@ -436,6 +459,89 @@ def testASecondSpawnTheSameDaySpawnsNothing(scenario: _OwedScenario) -> None:
         assert recurring.spawnDueCopies(Area('demo'), now) == 0
         roots = [task for task in area_store.loadTasks().values() if task.origin == template.id]
         assert len(roots) == spawned
+
+
+def testADayOfTheMonthFallsOnTheLastDayOfAShortMonth() -> None:
+    bill = MonthlyCadence(day=31)
+
+    assert cadence.findNextAnchorDay(bill, date(2027, 1, 31)) == date(2027, 2, 28)
+    assert cadence.findNextAnchorDay(bill, date(2027, 2, 28)) == date(2027, 3, 31)
+    assert cadence.findNextAnchorDay(bill, date(2027, 3, 31)) == date(2027, 4, 30)
+
+
+def testAFebruary29DateFallsOnFebruary28OutsideLeapYears() -> None:
+    birthday = YearlyCadence(month=2, day=29)
+
+    assert cadence.findNextAnchorDay(birthday, date(2026, 3, 1)) == date(2027, 2, 28)
+    assert cadence.findNextAnchorDay(birthday, date(2027, 2, 28)) == date(2028, 2, 29)
+
+
+def testABirthdayIsOwedOnItsDayAndNotBefore() -> None:
+    created = _computeLocalNoon(date(2026, 11, 1))
+    birthday = replace(_buildTemplate(frozenset(), created, None), cadence=YearlyCadence(month=3, day=14))
+
+    assert recurring.listOwedOccurrences(birthday, date(2027, 3, 13), last_done=None, open_copy=False) == ()
+    owed = recurring.listOwedOccurrences(birthday, date(2027, 3, 14), last_done=None, open_copy=False)
+    assert owed == (date(2027, 3, 14),)
+    assert recurring.computeNextDue(birthday, None, open_copy=False) is not None
+
+
+def testABillSpawnsOnItsDayWithTheDeadlineFromThatDay(scratch_store: Store) -> None:
+    created = _computeLocalNoon(date(2026, 11, 1))
+    bill = replace(_buildTemplate(frozenset(), created, None), cadence=MonthlyCadence(day=15))
+    scratch_store.saveTemplates({bill.id: bill})
+
+    assert recurring.spawnDueCopies(Area('demo'), _computeLocalNoon(date(2026, 11, 14))) == 0
+    assert recurring.spawnDueCopies(Area('demo'), _computeLocalNoon(date(2026, 11, 15))) == 1
+    assert _listOpenCopyDeadlines(scratch_store, bill.id) == [date(2026, 11, 17)]
+
+
+def testMonthlyAndYearlyTemplatesRoundTripThroughRecurringJson(tmp_path: Path) -> None:
+    created = _computeLocalNoon(date(2026, 11, 1))
+    bill = replace(_buildTemplate(frozenset(), created, None), id=RecurringId('r_billbill'), cadence=MonthlyCadence(15))
+    birthday = replace(_buildTemplate(frozenset(), created, None), cadence=YearlyCadence(month=3, day=14))
+    Store(tmp_path).saveTemplates({bill.id: bill, birthday.id: birthday})
+
+    assert Store(tmp_path).loadTemplates() == {bill.id: bill, birthday.id: birthday}
+    records = json.loads((tmp_path / 'recurring.json').read_text(encoding='utf-8'))['recurring']
+    assert (records['r_billbill']['day_of_month'], records['r_billbill']['date_of_year']) == (15, None)
+    assert (records['r_testtmpl']['day_of_month'], records['r_testtmpl']['date_of_year']) == (None, '03-14')
+
+
+def testARecordWithOnlyTheOlderCadenceKeysStillLoads(tmp_path: Path) -> None:
+    record = {
+        'title': 'Take out the trash',
+        'auto_schedule': True,
+        'priority': 'medium',
+        'days': ['Mon'],
+        'every_days': None,
+        'created': '2026-09-01T19:00:00+00:00',
+    }
+    (tmp_path / 'recurring.json').write_text(json.dumps({'format': 1, 'recurring': {'r_oldshape': record}}))
+
+    template = Store(tmp_path).loadTemplates()[RecurringId('r_oldshape')]
+
+    assert template.cadence == WeekdayCadence(days=frozenset({_MONDAY}))
+    assert not template.wait_for_completion
+
+
+@pytest.mark.parametrize(
+    ('cadence_keys', 'message'),
+    [
+        ({'days': ['Mon'], 'day_of_month': 15}, 'only one of'),
+        ({'day_of_month': 32}, 'out of range'),
+        ({'date_of_year': '02-30'}, 'is not a date'),
+        ({'date_of_year': '3-14'}, 'expected "MM-DD"'),
+        ({}, 'must be set'),
+    ],
+)
+def testAMalformedCadenceIsRejected(tmp_path: Path, cadence_keys: dict[str, object], message: str) -> None:
+    record = {'title': 'Pay rent', 'auto_schedule': True, 'priority': 'medium', 'created': '2026-09-01T19:00:00+00:00'}
+    payload = {'format': 1, 'recurring': {'r_malformd': {**record, **cadence_keys}}}
+    (tmp_path / 'recurring.json').write_text(json.dumps(payload))
+
+    with pytest.raises(StoreError, match=message):
+        Store(tmp_path).loadTemplates()
 
 
 ### vocabulary #########################################################################
