@@ -1,7 +1,4 @@
-"""Render the deadline page: every open deadline in one place, off the calendar.
-
-The page includes the tasks the plan could not fit before their date.
-"""
+"""Render the deadlines page from the `DeadlineEntry` rows of an area."""
 
 from __future__ import annotations
 
@@ -12,7 +9,7 @@ from loom.web import page_shell
 from loom.web.web_vocabulary import View
 
 
-_SOON_DAYS = 3  # a deadline this many days out or fewer is highlighted
+_SOON_DAYS = 3
 
 
 def renderDeadlinesPage(
@@ -22,7 +19,6 @@ def renderDeadlinesPage(
     plan: Plan | None,
     tasks: Mapping[TaskId, Task],
 ) -> str:
-    """Render the deadlines page: the table, then any deadline the plan cannot meet."""
     if not entries:
         table = '<p class="empty">no open deadlines</p>'
     else:
@@ -50,7 +46,6 @@ def renderDeadlinesPage(
 
 
 def _renderDeadlineRow(area: Area, entry: DeadlineEntry) -> str:
-    """Render one table row: days left, task, goal, priority and planned minutes."""
     if entry.days_remaining < 0:
         days_class, days_text = 'days due-now', f'{-entry.days_remaining}d overdue'
     elif entry.days_remaining == 0:

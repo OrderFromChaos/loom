@@ -1,9 +1,7 @@
-"""Render the goal and task tree: infinite drilldown, inline editing, dependency chips.
+"""Render the tasks page.
 
-The tree walk uses an explicit stack, so a decomposition deeper than the Python recursion
-limit still renders. A parent cycle from a hand edit renders as a visible marker.
-?root=<task id> narrows the page to one subtree, the drill-down view. ?focus=<task id>
-opens the chain down to one task and highlights it.
+The tree walk uses an explicit stack, so a tree deeper than the Python recursion limit still renders. A hand edit of
+tasks.json can make a task an ancestor of itself, and such a task renders as a cycle marker.
 """
 
 from __future__ import annotations
@@ -29,7 +27,6 @@ def renderTasksPage(
     order: TaskOrder,
     at_risk: frozenset[TaskId],
 ) -> str:
-    """Render the tree page: goal sections, or one subtree when `root` is set."""
     now = datetime.now(UTC)
     context = _PageContext(
         area=area,
@@ -74,13 +71,6 @@ def _renderSubtreeView(context: _PageContext, root_task: Task) -> str:
 
 
 def _renderGoalSections(context: _PageContext, goals: Mapping[GoalId, Goal]) -> str:
-    """Render the auto group, then every goal section behind one folded line, then finished goals.
-
-    The goal trees have every task, the auto tasks included, and fold away behind one
-    'N goals' line with the add-goal form. That line is unfolded for a focus link, so the
-    focused task is visible, and for an area with no goals yet, so the add-goal form is
-    visible.
-    """
     starving = {goal.id for goal in graph.listStarvingGoals(goals, context.tasks)}
     roots = context.children.get(None, ())
     ordered = sorted(goals.values(), key=graph.computeGoalSortKey)
@@ -128,7 +118,6 @@ def _renderGoalSections(context: _PageContext, goals: Mapping[GoalId, Goal]) -> 
 
 
 def _renderGoalHead(context: _PageContext, goal: Goal, hint: str) -> str:
-    """Render a goal's summary row and its hidden edit panel: title, hint, edit, finish, reorder."""
     goal_path = f'/{context.area}/goals/{goal.id}'
     finish = page_shell.renderPostButton(
         f'{goal_path}/finish',
@@ -174,7 +163,6 @@ def _pickMoveArrow(direction: MoveDirection) -> str:
 
 
 def _renderRootsAroundAddLine(context: _PageContext, roots: tuple[Task, ...], goal: GoalId | None) -> str:
-    """Render the open roots, then the always-visible add line, then finished roots behind one line."""
     open_roots = tuple(task for task in roots if graph.stillOpen(task))
     done_roots = tuple(task for task in roots if not graph.stillOpen(task))
 
@@ -191,12 +179,8 @@ def _renderRootsAroundAddLine(context: _PageContext, roots: tuple[Task, ...], go
 
 
 def _renderAutoGroup(context: _PageContext, goals: Mapping[GoalId, Goal], auto_tasks: tuple[Task, ...]) -> str:
-    """Render every open auto-scheduled task, each row labelled with its goal and ancestors.
-
-    Rows are in goal order with not-yet-doable tasks at the bottom, or, under
-    shortest-first, in the buckets of scheduler.sortIntoBuckets, split by plain lines.
-    Each row is a copy of a row in the goal trees, so its element ids and fold keys have a
-    prefix. A toggle here leaves the goal-tree copy as it is.
+    """Each row is a duplicate of a row of the goal trees, so the element ids and the fold keys of the row have the
+    `auto-` prefix.
     """
     LANE_DIVIDER = '<hr class="lane-divider">'
     if not auto_tasks:
@@ -246,11 +230,6 @@ def _listTopmostAutoTasks(
     goals: Mapping[GoalId, Goal],
     active: tuple[Goal, ...],
 ) -> tuple[Task, ...]:
-    """List the open auto tasks in goal order, then tree order, minus any under an open auto ancestor.
-
-    A flagged task below a flagged ancestor is already in that ancestor's subtree. Roots
-    sort by _computeRootRank.
-    """
     rank = {goal.id: position for position, goal in enumerate(active)}
     ordered_roots = sorted(context.children.get(None, ()), key=lambda root: _computeRootRank(root, rank, goals))
     stack = list(reversed(ordered_roots))
@@ -270,7 +249,6 @@ def _listTopmostAutoTasks(
 
 
 def _computeRootRank(root: Task, rank: Mapping[GoalId, int], goals: Mapping[GoalId, Goal]) -> int:
-    """Rank a root: active goals by position, then goal-less roots, then roots of finished goals."""
     if root.goal is not None and root.goal in rank:
         return rank[root.goal]
     if root.goal is None or root.goal not in goals:
@@ -279,7 +257,6 @@ def _computeRootRank(root: Task, rank: Mapping[GoalId, int], goals: Mapping[Goal
 
 
 def _renderFinishedGoals(context: _PageContext, finished: tuple[Goal, ...], roots: tuple[Task, ...]) -> str:
-    """Render the collapsed list of finished goals, each with a reopen button and its tasks."""
     if not finished:
         return ''
 
@@ -308,7 +285,6 @@ def _renderFinishedGoals(context: _PageContext, finished: tuple[Goal, ...], root
 
 
 def _renderAreaEnd(context: _PageContext) -> str:
-    """Render the last line of the goal list: finish this area, or reopen it once finished."""
     if CONFIG.areas[context.area].finished is None:
         action, label = 'finish', 'finish area'
         hint = f'take {context.area} off the switcher and stop planning it; its data stays, and + reopens it'
@@ -326,7 +302,6 @@ def _renderAreaEnd(context: _PageContext) -> str:
 
 
 def _renderTree(context: _PageContext, roots: tuple[Task, ...]) -> str:
-    """Render nested <details> with an explicit stack. A repeated ancestor renders as a cycle marker."""
     parts: list[str] = []
     stack: list[_TreeStep] = [_OpenTask(task) for task in reversed(roots)]
     path: set[TaskId] = set()
@@ -343,7 +318,6 @@ def _renderTree(context: _PageContext, roots: tuple[Task, ...]) -> str:
                     parts.append(f'<div class="cycle">&#9888; cycle: {title} is its own ancestor</div>')
                     continue
                 path.add(task.id)
-                # a finished task collapses even at root level. The focus chain still opens it
                 is_open = task.id in context.open_ids or (task.parent is None and graph.stillOpen(task))
                 done_attr = '' if graph.stillOpen(task) else ' data-done="1"'
                 prefix = context.id_prefix
@@ -364,7 +338,7 @@ def _renderTree(context: _PageContext, roots: tuple[Task, ...]) -> str:
                 stack.append(_EmitHtml(f'</div>{_renderChildAdder(context, task)}</details>'))
                 stack.append(_LeaveTask(task.id))
                 if done_children:
-                    # finished siblings hide behind one collapsed line at the bottom
+                    # the finished children go in one fold after the open children
                     wrapper_open = any(child.id in context.open_ids for child in done_children)
                     stack.append(_EmitHtml('</details>'))
                     stack.extend(_OpenTask(child) for child in reversed(done_children))
@@ -381,11 +355,6 @@ def _renderTree(context: _PageContext, roots: tuple[Task, ...]) -> str:
 
 
 def _renderTaskSummary(context: _PageContext, task: Task) -> str:
-    """Render the one-line summary row: caret, tick, title, and state badges.
-
-    A task with subtasks or notes folded inside gets a caret, and a parent gets its count
-    of open subtasks. A leaf gets an empty caret slot, so sibling rows line up.
-    """
     child_group = context.children.get(task.id, ())
     open_count = sum(1 for child in child_group if graph.stillOpen(child))
     caret = f'<span class="twist">{"&#9656;" if child_group or task.notes else ""}</span>'
@@ -454,7 +423,6 @@ def _renderTaskSummary(context: _PageContext, task: Task) -> str:
 
 
 def _renderEstimateField(context: _PageContext, task: Task) -> str:
-    """Render the inline minutes field. Enter saves the number, and an empty value clears it."""
     value = task.estimate_minutes if task.estimate_minutes is not None else ''
     return (
         f'<form method="post" action="/{context.area}/tasks/{task.id}/estimate" class="inline-form est-form">'
@@ -466,7 +434,6 @@ def _renderEstimateField(context: _PageContext, task: Task) -> str:
 
 
 def _renderAutoToggle(context: _PageContext, task: Task) -> str:
-    """Render the auto-scheduling pill: lit when on, flipped by one click."""
     state = ' on' if task.auto_schedule else ''
     return page_shell.renderPostButton(
         f'/{context.area}/tasks/{task.id}/auto',
@@ -478,7 +445,6 @@ def _renderAutoToggle(context: _PageContext, task: Task) -> str:
 
 
 def _renderDependencyChips(context: _PageContext, task: Task) -> str:
-    """Render the dependency chips in the row: this task's blocked_by targets, then the tasks it blocks."""
     chips: list[str] = []
     for dependency in task.blocked_by:
         remove = page_shell.renderPostButton(
@@ -505,12 +471,10 @@ def _renderDependencyChips(context: _PageContext, task: Task) -> str:
 
 
 def _renderChildAdder(context: _PageContext, task: Task) -> str:
-    """Render the add-a-step line the row's + reveals, below the task's children."""
     return f'<div class="panel child-adder">{_renderTaskAddForm(context, parent=task.id, goal=None)}</div>'
 
 
 def _renderTaskEditPanel(context: _PageContext, task: Task) -> str:
-    """Render the collapsed edit form: fields, dependency add, and leaf-only delete."""
     task_path = f'/{context.area}/tasks/{task.id}'
     status_options = page_shell.renderOptions(((status.value, status.value) for status in Status), task.status.value)
     priority_options = page_shell.renderOptions(
@@ -574,11 +538,12 @@ def _renderTaskAddForm(context: _PageContext, parent: TaskId | None, goal: GoalI
 
 
 def _renderColorSelect(task: Task) -> str:
-    """Render the palette preset choices, the task's retired preset included, so a save does not clear it."""
+    """A task color that isn't in `CONFIG.palette` is an option too, so the color isn't cleared when the user saves the
+    form.
+    """
     names = list(CONFIG.palette)
     if task.color is not None and task.color not in CONFIG.palette:
         names.append(task.color)
-
     options = page_shell.renderOptions((('', '(auto)'), *((name, name) for name in names)), task.color)
     return f'<select name="color">{options}</select>'
 
@@ -596,14 +561,12 @@ def _groupDependentIds(tasks: Mapping[TaskId, Task]) -> dict[TaskId, tuple[TaskI
     for task in tasks.values():
         for dependency in task.blocked_by:
             forward.setdefault(dependency, []).append(task.id)
-
     return {task_id: tuple(sorted(downstream)) for task_id, downstream in forward.items()}
 
 
 def _collectFocusChainIds(tasks: Mapping[TaskId, Task], focus: TaskId | None) -> frozenset[TaskId]:
     if focus is None:
         return frozenset()
-
     return frozenset((focus, *graph.listAncestorIds(focus, tasks)))
 
 
@@ -613,16 +576,13 @@ def _buildPagePath(area: Area, root: TaskId | None, focus: TaskId | None) -> str
         query = f'?root={root}'
     elif focus is not None:
         query = f'?focus={focus}'
-
     return f'/{area}/tasks{query}'
 
 
 def _formatLocalMoment(moment: datetime) -> str:
-    """Format a moment as '2026-09-28 09:00' in local time, or a bare date at midnight."""
     local = moment.astimezone(CONFIG.timezone)
     if local.time() == time(0):
         return local.date().isoformat()
-
     return local.strftime('%Y-%m-%d %H:%M')
 
 
@@ -640,10 +600,10 @@ class _PageContext:
     focus: TaskId | None
     open_ids: frozenset[TaskId]
     here: str
-    id_prefix: str  # '' in the goal trees, 'auto-' for the duplicate rows of the auto group
-    crumbs: Mapping[TaskId, str]  # rendered goal-and-ancestor path shown after a row's title
-    order: TaskOrder  # the area's chosen order for the Auto group and the scheduler
-    at_risk: frozenset[TaskId]  # from the plan: deadlined tasks that jumped the shortest-first queue
+    id_prefix: str
+    crumbs: Mapping[TaskId, str]  # this HTML has the path of the goal and the ancestors of a task
+    order: TaskOrder
+    at_risk: frozenset[TaskId]
     now: datetime
     today: date
 
@@ -663,5 +623,4 @@ class _LeaveTask:
     task_id: TaskId
 
 
-# one step of the explicit-stack tree walk
 _TreeStep = _OpenTask | _EmitHtml | _LeaveTask

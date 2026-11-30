@@ -1,6 +1,6 @@
-"""The POST routes that edit loom.toml: area hours, colors, the palette, category rules, and the areas.
+"""Handle the POST routes that edit loom.toml.
 
-Every route but the area order restarts the server, because CONFIG parses once at startup.
+Each route but the switcher order restarts the server, because `CONFIG` is parsed once at startup.
 """
 
 from __future__ import annotations
@@ -15,10 +15,10 @@ from loom.web.web_vocabulary import FormError, Request, Response
 
 
 def handleSaveWindows(request: Request) -> Response:
-    """Write this area's windows into loom.toml, then restart so CONFIG reloads.
-
+    """
     Raises:
-        ConfigError: a window line does not parse. Nothing is written.
+        FormError: the windows field is empty.
+        ConfigError: a window line doesn't parse, or loom.toml can't be read.
     """
     area = request_fields.readArea(request)
     lines = [line.strip() for line in request_fields.readFormText(request.form, 'windows').splitlines() if line.strip()]
@@ -27,10 +27,10 @@ def handleSaveWindows(request: Request) -> Response:
 
 
 def handleSaveAreaColor(request: Request) -> Response:
-    """Write this area's calendar color into loom.toml, then restart so CONFIG reloads.
-
+    """
     Raises:
-        ConfigError: the color is not "#rrggbb". Nothing is written.
+        FormError: the color field is empty.
+        ConfigError: the color isn't "#rrggbb", or loom.toml can't be read.
     """
     area = request_fields.readArea(request)
     live_config.saveAreaColor(area, request_fields.readFormText(request.form, 'color'))
@@ -38,11 +38,10 @@ def handleSaveAreaColor(request: Request) -> Response:
 
 
 def handleSavePalette(request: Request) -> Response:
-    """Write the [palette] presets into loom.toml, then restart so CONFIG reloads.
-
+    """
     Raises:
-        FormError: a line is not "Name #rrggbb". Nothing is written.
-        ConfigError: a preset is malformed or still in use. Nothing is written.
+        FormError: a line isn't "Name #rrggbb".
+        ConfigError: a name is empty or repeats, a color isn't "#rrggbb", or a category rule uses a removed preset.
     """
     entries = _parseLinePairs(request.form.get('palette', ''), separator=' ', shape='Name #rrggbb')
     live_config.savePalette(entries)
@@ -50,11 +49,6 @@ def handleSavePalette(request: Request) -> Response:
 
 
 def _parseLinePairs(raw_lines: str, *, separator: str, shape: str) -> list[tuple[str, str]]:
-    """Split a textarea into (left, right) pairs at the last `separator` of each line.
-
-    Raises:
-        FormError: a line has no separator, or an empty side. The message has `shape`.
-    """
     entries = []
     for line in raw_lines.splitlines():
         stripped = line.strip()
@@ -69,12 +63,10 @@ def _parseLinePairs(raw_lines: str, *, separator: str, shape: str) -> list[tuple
 
 
 def handleSaveCategories(request: Request) -> Response:
-    """Write the [categories] rule table into loom.toml, then restart so CONFIG reloads.
-
+    """
     Raises:
-        FormError: a line is not "pattern -> Category". Nothing is written.
-        ConfigError: the regex does not compile, or the category is not a palette name.
-            Nothing is written.
+        FormError: a line isn't "pattern -> Category".
+        ConfigError: a pattern is empty, repeats, or doesn't compile, or a category isn't a palette name.
     """
     entries = _parseLinePairs(request.form.get('categories', ''), separator=' -> ', shape='pattern -> Category')
     live_config.saveCategoryRules(entries)
@@ -82,23 +74,21 @@ def handleSaveCategories(request: Request) -> Response:
 
 
 def handleAddArea(request: Request) -> Response:
-    """Append a new [areas.<name>] table to loom.toml, then restart so CONFIG reloads.
-
+    """
     Raises:
-        ConfigError: the name is malformed, reserved, or taken, or the color is not
-            "#rrggbb". Nothing is written.
+        FormError: the name or the color field is empty.
+        ConfigError: the name is malformed, reserved, or taken, or the color isn't "#rrggbb".
     """
     area_name = request_fields.readFormText(request.form, 'name').strip().lower()
     live_config.saveNewArea(area_name, request_fields.readFormText(request.form, 'color').strip())
-    # land on the new area's settings page, where its hours can be tightened
     return responses.buildRestartPage(f'/{area_name}/settings?saved=1')
 
 
 def handleSaveAreaOrder(request: Request) -> Response:
-    """Save the switcher order from a drag and drop, then return to the page. There is no restart.
-
+    """
     Raises:
-        ConfigError: a name is not an area, is hidden, or repeats. Nothing is written.
+        FormError: the order field is empty.
+        ConfigError: a name isn't an area in loom.toml, is hidden, or repeats.
     """
     areas = [
         Area(area_name) for area_name in request_fields.readFormText(request.form, 'order').split(',') if area_name
@@ -108,15 +98,13 @@ def handleSaveAreaOrder(request: Request) -> Response:
 
 
 def handleFinishArea(request: Request) -> Response:
-    """Mark this area finished in loom.toml, then restart on the home area, or another open one.
-
+    """
     Raises:
-        ConfigError: this is the last open area. Nothing is written.
+        ConfigError: the area isn't in loom.toml, or the area is the last open area.
     """
     area = request_fields.readArea(request)
     live_config.saveAreaFinished(area, config.computeLocalDate(datetime.now(UTC)))
 
-    # land on home, else a switcher area before a hidden one
     still_open = sorted(
         (other for other in config.listOpenAreas() if other != area),
         key=lambda other: CONFIG.areas[other].hidden,
@@ -126,10 +114,9 @@ def handleFinishArea(request: Request) -> Response:
 
 
 def handleReopenArea(request: Request) -> Response:
-    """Clear this area's finished date in loom.toml, then restart and land on it.
-
+    """
     Raises:
-        ConfigError: the area vanished from loom.toml. Nothing is written.
+        ConfigError: the area isn't in loom.toml.
     """
     area = request_fields.readArea(request)
     live_config.saveAreaFinished(area, None)

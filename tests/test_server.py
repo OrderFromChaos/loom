@@ -1,4 +1,4 @@
-"""Test the HTTP server over a loopback socket. Each test gets a throwaway config and data directory.
+"""Tests for `loom serve` over a loopback socket.
 
 Run from the project root:
 
@@ -42,7 +42,6 @@ color = "#8957e5"
 
 @pytest.fixture(name='server_port')
 def startScratchServer(tmp_path: Path) -> Iterator[int]:
-    """Start `loom serve` on a free loopback port in tmp_path, and stop the server after the test."""
     (tmp_path / 'loom.toml').write_text(_DEMO_ONLY, encoding='utf-8')
     with socket.socket() as probe:
         probe.bind(('127.0.0.1', 0))
@@ -74,7 +73,6 @@ def _waitForListener(port: int) -> None:
 
 
 def testAnIdleConnectionDoesNotDelayAnotherRequest(server_port: int) -> None:
-    """A connection without a request stays open, and a request on a second connection is answered within 2 s."""
     ANSWER_SECONDS = 2
     with socket.create_connection(('127.0.0.1', server_port)):
         start = time.monotonic()

@@ -1,7 +1,4 @@
-"""Read the values of a request: its area, return target, and form fields.
-
-A malformed value raises FormError with the field name and the expected form.
-"""
+"""Read the area, the return target, and the form fields of a request."""
 
 from __future__ import annotations
 
@@ -10,6 +7,7 @@ from datetime import date, time
 from enum import Enum
 from typing import TypeVar
 
+from loom import values
 from loom.vocabulary import Area
 from loom.web.web_vocabulary import FormError, Request
 
@@ -22,36 +20,39 @@ def findRecord(records: Mapping[_K, _V], record_id: _K, noun: str) -> _V:
     record = records.get(record_id)
     if record is None:
         raise FormError(f'{noun} {record_id} does not exist')
-
     return record
 
 
 def readReturnTarget(request: Request, area: Area) -> str:
     target = request.form.get('return_to', '')
-    # a target that starts with '//' is another host. Accept only a path on this one
+    # a target that starts with '//' is a URL on another host. Accept only a path on this host
     if target.startswith('/') and not target.startswith('//'):
         return target
-
     return f'/{area}/calendar'
 
 
-def readFormText(form: Mapping[str, str], key: str) -> str:
-    value = form.get(key, '').strip()
-    if not value:
-        raise FormError(f'{key} is required')
-
-    return value
-
-
 def readFormOptionalPositiveInt(form: Mapping[str, str], key: str) -> int | None:
+    number = readFormOptionalWholeNumber(form, key)
+    try:
+        return values.enforceOptional(number, values.enforcePositiveInt, key)
+    except ValueError as exc:
+        raise FormError(str(exc)) from exc
+
+
+def readFormOptionalWholeNumber(form: Mapping[str, str], key: str) -> int | None:
     raw_number = form.get(key, '').strip()
     if not raw_number:
         return None
     # isdigit() admits non-ASCII digits such as '²'. Check isascii() too
-    if not (raw_number.isascii() and raw_number.isdigit()) or int(raw_number) <= 0:
-        raise FormError(f'{key} must be a positive whole number')
-
+    if not (raw_number.isascii() and raw_number.isdigit()):
+        raise FormError(f'{key} must be a whole number, got {raw_number!r}')
     return int(raw_number)
+
+
+def readFormOptionalDate(form: Mapping[str, str], key: str) -> date | None:
+    if not form.get(key, '').strip():
+        return None
+    return readFormDate(form, key)
 
 
 def readFormDate(form: Mapping[str, str], key: str) -> date:
@@ -62,11 +63,11 @@ def readFormDate(form: Mapping[str, str], key: str) -> date:
         raise FormError(f'{key}: {raw_date!r} is not a YYYY-MM-DD date') from exc
 
 
-def readFormOptionalDate(form: Mapping[str, str], key: str) -> date | None:
-    if not form.get(key, '').strip():
-        return None
-
-    return readFormDate(form, key)
+def readFormText(form: Mapping[str, str], key: str) -> str:
+    value = form.get(key, '').strip()
+    if not value:
+        raise FormError(f'{key} is required')
+    return value
 
 
 def readFormClock(form: Mapping[str, str], key: str) -> time:

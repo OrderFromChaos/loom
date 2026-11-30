@@ -1,9 +1,6 @@
-"""Render the week calendar: planned blocks beside logged reality, banners above.
+"""Render the calendar page of one week.
 
-Two lanes per day column: planned blocks and fixed events on the left, logged 'did'
-events on the right, overlapping in the middle for a visual comparison. Geometry is in
-wall-clock minutes per day, so a DST week renders correctly. Stale blocks are hatched,
-and unplaced and stale tasks get banners above the grid.
+Positions are in wall-clock minutes of each day, so a block on a DST day is drawn at the clock time of the block.
 """
 
 from __future__ import annotations
@@ -32,10 +29,11 @@ from loom.web import block_geometry, page_shell
 from loom.web.web_vocabulary import BlockBox, View
 
 
-_PLANNED_LANE = (2.0, 62.0)  # percent of the day column, left and right edge
-_ACTUAL_LANE = (50.0, 98.0)  # overlaps the planned lane, for a side-by-side comparison
-_FULL_LANE = (2.0, 98.0)  # used when only one lane has anything that day
-_HOUR_REM = 3.2  # vertical scale of the scrollable grid
+_PLANNED_LANE = (2.0, 62.0)  # a lane is a (left edge, right edge) pair in percent of the day column
+# the lanes overlap in the middle, so a plan block and a logged event of the same time can be compared
+_ACTUAL_LANE = (50.0, 98.0)
+_FULL_LANE = (2.0, 98.0)
+_HOUR_REM = 3.2
 
 
 def renderCalendarPage(
@@ -49,7 +47,6 @@ def renderCalendarPage(
     now: datetime,
     edit_event: LoggedEvent | None,
 ) -> str:
-    """Render the calendar page of one week."""
     context = _CalendarContext(
         area=area,
         tasks=tasks,
@@ -78,7 +75,6 @@ def renderCalendarPage(
 
 
 def _buildPlannedItems(context: _CalendarContext, plan: Plan | None) -> tuple[_CalendarItem, ...]:
-    """Build the plan blocks, with staleness, tick and resize actions resolved."""
     area = context.area
     items = []
     for block in plan.blocks if plan is not None else ():
@@ -91,7 +87,6 @@ def _buildPlannedItems(context: _CalendarContext, plan: Plan | None) -> tuple[_C
         task = context.tasks.get(block.task)
         tickable = task is not None and task.completed is None
 
-        # dragging the bottom edge adjusts the task's estimate by the block's growth
         resize_attributes = ''
         if task is not None and task.completed is None and task.estimate_minutes is not None:
             resize_attributes = (
@@ -132,10 +127,8 @@ def _buildFixedItems(context: _CalendarContext, fixed: tuple[FixedEvent, ...]) -
 
 
 def _buildActualItems(context: _CalendarContext, events: tuple[LoggedEvent, ...]) -> tuple[_CalendarItem, ...]:
-    """Build one item per logged 'did' event. An event with a task and no note shows the task's title.
-
-    The title links to the log panel, prefilled for editing. The resize attributes have the
-    event's local fields, so a drag of the bottom edge can re-post the edit form.
+    """The resize attributes have the local day, start, end, note, and task of the event, so calendar.js can post the
+    whole edit form again after a drag of the bottom edge.
     """
     timezone = CONFIG.timezone
     items = []
@@ -176,10 +169,6 @@ def _renderDay(
     planned: tuple[_CalendarItem, ...],
     actual: tuple[_CalendarItem, ...],
 ) -> str:
-    """Render one day column: hour lines, then the planned lane, then the actual lane.
-
-    A lane widens to the whole column on a day where the other lane is empty.
-    """
     HALF_HOUR = MINUTES_PER_HOUR // 2
     grid_start, grid_end = CONFIG.web.computeGridStartMinute(), CONFIG.web.computeGridEndMinute()
     window = grid_end - grid_start
@@ -219,7 +208,6 @@ def _renderCalendarItem(
     box: BlockBox,
     lane: tuple[float, float],
 ) -> str:
-    """Render one absolutely positioned block: tooltip, click-through link, tick, resize handle."""
     lane_left, lane_right = lane
     width = (lane_right - lane_left) / box.columns
     left = lane_left + box.column * width
@@ -255,7 +243,6 @@ def _renderCalendarItem(
 
 
 def _renderWeekNav(context: _CalendarContext, week_monday: date) -> str:
-    """Render the week arrows and title on the left, the re-plan button on the right."""
     previous_week = (week_monday - timedelta(weeks=1)).isoformat()
     next_week = (week_monday + timedelta(weeks=1)).isoformat()
     base = f'/{context.area}/calendar'
@@ -304,7 +291,6 @@ def _describeReason(reason: Reason) -> str:
 
 
 def _renderStaleBanner(context: _CalendarContext) -> str:
-    """Render the stale-task banner: open tasks past their deadline, '' when there are none."""
     if not context.stale:
         return ''
 
@@ -330,7 +316,6 @@ def _renderGutter() -> str:
 
 
 def _renderLogPanel(context: _CalendarContext, edit_event: LoggedEvent | None) -> str:
-    """Render the log-an-event form, prefilled for an edit, otherwise blank for a new entry."""
     area = context.area
     timezone = CONFIG.timezone
     if edit_event is not None and edit_event.start is not None and edit_event.end is not None:
@@ -381,18 +366,12 @@ def _visibleOnDay(day: date, item: _CalendarItem) -> bool:
 
 
 def _computeMinuteOfDay(day: date, moment: datetime) -> int:
-    """Compute wall-clock minutes from the midnight that starts `day`.
-
-    A moment on another day falls outside [0, MINUTES_PER_DAY]. So an after-midnight
-    moment falls inside a grid whose day_end runs past 24:00, on the previous day's
-    column. computeBlockBoxes clips the part outside the grid.
-    """
+    """When the grid ends after 24:00, a moment after midnight lands in the column of the previous day."""
     local = moment.astimezone(CONFIG.timezone)
     return (local.date() - day).days * MINUTES_PER_DAY + local.hour * MINUTES_PER_HOUR + local.minute
 
 
 def _listMinuteMarks(step: int) -> tuple[int, ...]:
-    """List the grid line positions: every `step` minutes across the visible window."""
     first = -(-CONFIG.web.computeGridStartMinute() // step) * step
     return tuple(range(first, CONFIG.web.computeGridEndMinute() + 1, step))
 
@@ -404,7 +383,7 @@ def _listMinuteMarks(step: int) -> tuple[int, ...]:
 class _CalendarContext:
     area: Area
     tasks: Mapping[TaskId, Task]
-    here: str  # this page's URL, the return target of every form on it
+    here: str
     now: datetime
     stale: frozenset[TaskId]
 
@@ -416,6 +395,6 @@ class _CalendarItem:
     end: datetime
     color: Color
     css_classes: str
-    tick_action: str | None  # the tick form's URL. None: no tick
-    link: str | None  # where the title click goes: the task, or the edit form
-    resize_attributes: str  # data-* attributes for drag-resize, '' when not resizable
+    tick_action: str | None
+    link: str | None
+    resize_attributes: str

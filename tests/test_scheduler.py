@@ -1,6 +1,7 @@
-"""Invariant tests for the scheduler core: placement, time expansion, staleness.
+"""Tests for task placement, the free slots of the weekly windows, and staleness.
 
-Run from the project root, with the demo area in loom.toml, as in loom.example.toml:
+Run from the project root. `loom.config` reads ./loom.toml on import, and the slot test reads the windows of the `demo`
+area. loom.example.toml has a `demo` area.
 
     $ uv run pytest tests/test_scheduler.py
 """
@@ -35,13 +36,7 @@ from loom.vocabulary import (
 _BASE = datetime(2026, 3, 6, 12, 0, tzinfo=UTC)
 
 
-def _buildTaskIdStrategy() -> st.SearchStrategy[TaskId]:
-    return st.from_regex(r't_[a-z2-7]{8}', fullmatch=True).map(TaskId)
-
-
 def _buildCandidateStrategy() -> st.SearchStrategy[Task]:
-    """Generate schedulable tasks: flagged, todo, estimated, no deadline, maybe a not-before."""
-
     def build(task_id: TaskId, estimate: int, priority: Priority) -> Task:
         return Task(
             id=task_id,
@@ -72,6 +67,10 @@ def _buildCandidateStrategy() -> st.SearchStrategy[Task]:
     return st.tuples(tasks, floors).map(lambda pair: replace(pair[0], not_before=pair[1]))
 
 
+def _buildTaskIdStrategy() -> st.SearchStrategy[TaskId]:
+    return st.from_regex(r't_[a-z2-7]{8}', fullmatch=True).map(TaskId)
+
+
 def _buildSlotListStrategy() -> st.SearchStrategy[list[Slot]]:
     def build(spans: list[tuple[int, int]]) -> list[Slot]:
         slots = []
@@ -92,7 +91,6 @@ def _buildSlotListStrategy() -> st.SearchStrategy[list[Slot]]:
     slots=_buildSlotListStrategy(),
 )
 def testPlacementInvariantsHold(task_list: list[Task], slots: list[Slot]) -> None:
-    """Blocks never overlap, stay inside slots, respect not-before, and every task is placed or reported."""
     placement = scheduler.placeTasks(tuple(task_list), tuple(slots))
     blocks, unplaced = placement.blocks, placement.unplaced
 
@@ -123,13 +121,10 @@ def testPlacementInvariantsHold(task_list: list[Task], slots: list[Slot]) -> Non
 
 
 def testNotBeforeSplitsAStraddlingSlot() -> None:
-    """A deferred task takes the slot from its not-before on. The time before stays free for others."""
     slot = Slot(start=_BASE, end=_BASE + timedelta(hours=4))
     deferred = replace(_buildFixedCandidate('t_deferred'), estimate_minutes=60, not_before=_BASE + timedelta(hours=1))
     eager = replace(_buildFixedCandidate('t_eagertsk'), estimate_minutes=60)
-
     placement = scheduler.placeTasks((deferred, eager), (slot,))
-
     starts = {block.task: block.start for block in placement.blocks}
     assert starts[TaskId('t_deferred')] == _BASE + timedelta(hours=1)
     assert starts[TaskId('t_eagertsk')] == _BASE
@@ -137,7 +132,6 @@ def testNotBeforeSplitsAStraddlingSlot() -> None:
 
 
 def testShortestFirstTakesTheEarliestTime() -> None:
-    """Under shortest-first the quickest task is placed first. Under deadline order, age decides."""
     older_long = replace(_buildFixedCandidate('t_longtask'), estimate_minutes=90)
     newer_quick = replace(_buildFixedCandidate('t_quicktsk'), estimate_minutes=15, created=_BASE + timedelta(minutes=1))
     tasks = {task.id: task for task in (older_long, newer_quick)}
@@ -151,9 +145,9 @@ def testShortestFirstTakesTheEarliestTime() -> None:
 
 
 def testSortIntoBucketsOrdersEachBucket() -> None:
-    """Each task goes to the first bucket that matches. At risk comes before not yet doable.
+    """The quickest bucket sorts by deadline and then by estimate.
 
-    In the quickest bucket, tasks sort by deadline, undeadlined last, then by estimate.
+    A task without a deadline sorts after the tasks with a deadline.
     """
     later = _BASE + timedelta(days=1)
     tasks = (
@@ -183,10 +177,7 @@ def testSortIntoBucketsOrdersEachBucket() -> None:
 
 
 def testAtRiskTaskJumpsTheShortestQueue() -> None:
-    """A deferred task due today is moved ahead of the doable-now tasks and fits.
-
-    Placed behind the doable-now tasks, the deferred task would end after the deadline.
-    """
+    """A deferred task due today goes to `at_risk` when the task doesn't fit behind a doable-now task."""
     due_today = _BASE.astimezone(CONFIG.timezone).date()
     long_due = replace(
         _buildFixedCandidate('t_longdue1'),
@@ -238,9 +229,8 @@ def testPlacementIsDeterministic(task_list: list[Task], slots: list[Slot]) -> No
     ),
 )
 def testFreeSlotsKeepWallClockAcrossSpringForward(now: datetime) -> None:
-    """Across the 2026-03-08 US DST jump, every slot still lands inside a configured window."""
     zone = CONFIG.timezone
-    # the test proves nothing in a timezone without that jump
+    # the slots must cross a DST change between 3/5 and 3/10
     assert datetime(2026, 3, 5, 12, tzinfo=zone).utcoffset() != datetime(2026, 3, 10, 12, tzinfo=zone).utcoffset()
     slots = timemap.computeFreeSlots(Area('demo'), (), now, 7)
     windows = CONFIG.areas[Area('demo')].windows
@@ -262,6 +252,19 @@ def testFreeSlotsKeepWallClockAcrossSpringForward(now: datetime) -> None:
         )
 
 
+def testPassedBlockWithNoTouchIsStale() -> None:
+    task = _buildBareTask(TaskId('t_stale111'))
+    grace = timedelta(minutes=CONFIG.scheduler.stale_grace_minutes)
+    block_end = _BASE
+    now = block_end + grace + timedelta(minutes=1)
+    plan = Plan(generated=_BASE, blocks=(_buildBlockEndingAt(task.id, block_end),), unplaced=())
+    assert triage.collectStaleTaskIds({task.id: task}, plan, (), (), now) == {task.id}
+
+
+def _buildBlockEndingAt(task_id: TaskId, end: datetime) -> PlanBlock:
+    return PlanBlock(task=task_id, start=end - timedelta(minutes=30), end=end, chunk=1, chunks=1)
+
+
 def _buildBareTask(task_id: TaskId, status: Status = Status.TODO, completed: datetime | None = None) -> Task:
     return Task(
         id=task_id,
@@ -280,8 +283,14 @@ def _buildBareTask(task_id: TaskId, status: Status = Status.TODO, completed: dat
     )
 
 
-def _buildBlockEndingAt(task_id: TaskId, end: datetime) -> PlanBlock:
-    return PlanBlock(task=task_id, start=end - timedelta(minutes=30), end=end, chunk=1, chunks=1)
+def testAckAfterTheBlockClearsStaleness() -> None:
+    task = _buildBareTask(TaskId('t_acked111'))
+    grace = timedelta(minutes=CONFIG.scheduler.stale_grace_minutes)
+    block_end = _BASE
+    now = block_end + grace + timedelta(minutes=10)
+    plan = Plan(generated=_BASE, blocks=(_buildBlockEndingAt(task.id, block_end),), unplaced=())
+    ack = _buildAck(task.id, block_end + timedelta(minutes=5))
+    assert triage.collectStaleTaskIds({task.id: task}, plan, (), (ack,), now) == frozenset()
 
 
 def _buildAck(task_id: TaskId, at: datetime) -> LoggedEvent:
@@ -297,27 +306,6 @@ def _buildAck(task_id: TaskId, at: datetime) -> LoggedEvent:
     )
 
 
-def testPassedBlockWithNoTouchIsStale() -> None:
-    task = _buildBareTask(TaskId('t_stale111'))
-    grace = timedelta(minutes=CONFIG.scheduler.stale_grace_minutes)
-    block_end = _BASE
-    now = block_end + grace + timedelta(minutes=1)
-    plan = Plan(generated=_BASE, blocks=(_buildBlockEndingAt(task.id, block_end),), unplaced=())
-
-    assert triage.collectStaleTaskIds({task.id: task}, plan, (), (), now) == {task.id}
-
-
-def testAckAfterTheBlockClearsStaleness() -> None:
-    task = _buildBareTask(TaskId('t_acked111'))
-    grace = timedelta(minutes=CONFIG.scheduler.stale_grace_minutes)
-    block_end = _BASE
-    now = block_end + grace + timedelta(minutes=10)
-    plan = Plan(generated=_BASE, blocks=(_buildBlockEndingAt(task.id, block_end),), unplaced=())
-    ack = _buildAck(task.id, block_end + timedelta(minutes=5))
-
-    assert triage.collectStaleTaskIds({task.id: task}, plan, (), (ack,), now) == frozenset()
-
-
 def testANewerUnmetBlockMakesAnAckedTaskStaleAgain() -> None:
     task = _buildBareTask(TaskId('t_again111'))
     grace = timedelta(minutes=CONFIG.scheduler.stale_grace_minutes)
@@ -326,7 +314,6 @@ def testANewerUnmetBlockMakesAnAckedTaskStaleAgain() -> None:
     now = second_end + grace + timedelta(minutes=1)
     history = (_buildBlockEndingAt(task.id, first_end), _buildBlockEndingAt(task.id, second_end))
     ack = _buildAck(task.id, first_end + timedelta(minutes=5))
-
     assert triage.collectStaleTaskIds({task.id: task}, None, history, (ack,), now) == {task.id}
 
 
@@ -335,7 +322,6 @@ def testRetiredHistoryAloneStillMarksStale() -> None:
     grace = timedelta(minutes=CONFIG.scheduler.stale_grace_minutes)
     block_end = _BASE
     now = block_end + grace + timedelta(minutes=1)
-
     assert triage.collectStaleTaskIds({task.id: task}, None, (_buildBlockEndingAt(task.id, block_end),), (), now) == {
         task.id,
     }
@@ -345,7 +331,6 @@ def testDoneTaskIsNeverStale() -> None:
     task = _buildBareTask(TaskId('t_done1111'), status=Status.DONE, completed=_BASE + timedelta(hours=2))
     grace = timedelta(minutes=CONFIG.scheduler.stale_grace_minutes)
     now = _BASE + grace + timedelta(hours=3)
-
     assert (
         triage.collectStaleTaskIds({task.id: task}, None, (_buildBlockEndingAt(task.id, _BASE),), (), now)
         == frozenset()

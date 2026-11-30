@@ -1,5 +1,5 @@
-# Loom configuration. Parsed once at startup. A malformed entry stops the program.
-# Copy this file to loom.toml, which git ignores, and add your own areas.
+# loom reads loom.toml at startup and exits on a malformed entry. loom keeps the file's comments on a save from the
+# settings page. Copy this file to loom.toml, which git ignores, and add your areas.
 
 timezone = "America/Los_Angeles"
 data_root = "data"
@@ -13,25 +13,24 @@ stale_grace_minutes = 30
 [web]
 port = 8321
 day_start = "02:00"     # top edge of the calendar grid
-day_end = "01:00"       # bottom edge. At or before day_start, the grid runs past midnight
+day_end = "01:00"       # bottom edge. When day_end is at or before day_start, the grid runs past midnight
 scroll_start = "08:00"  # where the grid is scrolled to on page load
 
-# Windows are local wall-clock in the timezone above. Days: Mon Tue Wed Thu Fri Sat Sun,
-# single day ("Sat") or inclusive range ("Mon-Fri").
+# A window is "Days HH:MM-HH:MM" in the timezone above, and ends on the day the window starts. Days is a day name
+# ("Sat") or an inclusive range ("Mon-Fri").
 [areas.work]
 windows = ["Mon-Fri 09:00-17:00"]
 color = "#58a6ff"
 order = 1
 
-# Sample data, kept out of the real areas. Hidden: off the switcher, and reached from
-# its + menu.
+# A hidden area is off the switcher, and the + menu links to the area.
 [areas.demo]
 windows = ["Mon-Sun 09:00-21:00"]
 color = "#8957e5"
 hidden = true
 
-# Named color presets a task can be set to directly (task edit panel, "color").
-# Renaming or recoloring a preset here recolors every task pointing at it.
+# Color presets that a task can be set to in the task's edit panel. Recoloring a preset recolors those tasks. A task
+# set to a name missing from [palette] gets the color of the first matching category rule, or the area color.
 [palette]
 "Personal/Chores" = "#9b5de5"
 Food = "#f5921e"
@@ -41,7 +40,6 @@ Projects = "#335c67"
 Urgent = "#eceff1"
 Health = "#5c8001"
 
-# Automatic category by title: Python regex (case-insensitive), first match wins.
-# The category must be a palette name above. Its color comes from the palette.
-# A task's manually set category wins over these rules.
+# Each key is a Python regex that matches case-insensitively anywhere in a task title, and each value is a palette name
+# above. A task's category comes from the first matching rule, unless a preset was set in the task's edit panel.
 [categories]

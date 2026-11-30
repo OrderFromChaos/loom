@@ -1,6 +1,6 @@
-"""Occurrence math for recurring templates: weekdays, intervals, days of the month and dates of the year.
+"""Tests for recurring templates.
 
-Run from the project root, where loom.toml lives:
+Run from the project root. `loom.config` reads ./loom.toml on import:
 
     $ uv run pytest tests/test_recurring.py
 """
@@ -44,13 +44,21 @@ _MONDAY = 0
 _THURSDAY = 3
 
 
+def testCreationOnAnchorDayOwesThatDay() -> None:
+    # 19:00 UTC is noon in America/Los_Angeles, so the UTC date and the local date are the same
+    created = datetime(2026, 9, 7, 19, 0, tzinfo=UTC)
+    template = _buildTemplate(frozenset({_MONDAY}), created, None)
+    assert recurring.listOwedOccurrences(template, date(2026, 9, 7), last_done=None, open_copy=False) == (
+        date(2026, 9, 7),
+    )
+
+
 def _buildTemplate(
     days: frozenset[int],
     created: datetime,
     last_added: datetime | None,
     every_days: int | None = None,
 ) -> RecurringTask:
-    """Build a template with fixed incidentals. The cadence fields are the test's inputs."""
     return RecurringTask(
         id=RecurringId('r_testtmpl'),
         title='Take out the trash',
@@ -67,56 +75,38 @@ def _buildTemplate(
     )
 
 
-def testCreationOnAnchorDayOwesThatDay() -> None:
-    # 2026-09-07 is a Monday. At noon local, 19:00 UTC, the local date is unambiguous
-    created = datetime(2026, 9, 7, 19, 0, tzinfo=UTC)
-    template = _buildTemplate(frozenset({_MONDAY}), created, None)
-
-    assert recurring.listOwedOccurrences(template, date(2026, 9, 7), last_done=None, open_copy=False) == (
-        date(2026, 9, 7),
-    )
-
-
 def testMissedAnchorsEachOweACopy() -> None:
     last_added = datetime(2026, 8, 17, 19, 0, tzinfo=UTC)  # Monday
     template = _buildTemplate(frozenset({_MONDAY}), last_added, last_added)
-
     owed = recurring.listOwedOccurrences(template, date(2026, 9, 7), last_done=None, open_copy=False)
-
     assert owed == (date(2026, 8, 24), date(2026, 8, 31), date(2026, 9, 7))
 
 
 def testAnchorsStackEvenWithAnOpenCopy() -> None:
     last_added = datetime(2026, 8, 31, 19, 0, tzinfo=UTC)  # Monday
     template = _buildTemplate(frozenset({_MONDAY, _THURSDAY}), last_added, last_added)
-
     owed = recurring.listOwedOccurrences(template, date(2026, 9, 7), last_done=None, open_copy=True)
-
     assert owed == (date(2026, 9, 3), date(2026, 9, 7))
 
 
 def testCatchUpNeverLooksBackMoreThanAMonth() -> None:
     last_added = datetime(2026, 1, 1, 19, 0, tzinfo=UTC)
     template = _buildTemplate(frozenset({_MONDAY}), last_added, last_added)
-
     owed = recurring.listOwedOccurrences(template, date(2026, 9, 7), last_done=None, open_copy=False)
-
-    assert len(owed) == 5  # only the Mondays within the 31-day window
+    assert len(owed) == 5  # the catch-up window has five Mondays
     assert owed[-1] == date(2026, 9, 7)
     assert (date(2026, 9, 7) - owed[0]).days <= 31
 
 
 def testNothingOwedRightAfterASpawn() -> None:
-    last_added = datetime(2026, 9, 7, 19, 0, tzinfo=UTC)  # Monday, already processed
+    last_added = datetime(2026, 9, 7, 19, 0, tzinfo=UTC)  # Monday
     template = _buildTemplate(frozenset({_MONDAY}), last_added, last_added)
-
     assert recurring.listOwedOccurrences(template, date(2026, 9, 7), last_done=None, open_copy=False) == ()
 
 
 def testNewIntervalTemplateIsDueImmediately() -> None:
     created = datetime(2026, 9, 7, 19, 0, tzinfo=UTC)
     template = _buildTemplate(frozenset(), created, None, every_days=14)
-
     assert recurring.listOwedOccurrences(template, date(2026, 9, 7), last_done=None, open_copy=False) == (
         date(2026, 9, 7),
     )
@@ -126,10 +116,8 @@ def testIntervalCountsFromTheLastCompletion() -> None:
     last_added = datetime(2026, 8, 1, 19, 0, tzinfo=UTC)
     template = _buildTemplate(frozenset(), last_added, last_added, every_days=14)
     shaved_on = date(2026, 8, 30)
-
     not_yet = recurring.listOwedOccurrences(template, date(2026, 9, 12), last_done=shaved_on, open_copy=False)
     due = recurring.listOwedOccurrences(template, date(2026, 9, 13), last_done=shaved_on, open_copy=False)
-
     assert not_yet == ()
     assert due == (date(2026, 9, 13),)
 
@@ -137,14 +125,12 @@ def testIntervalCountsFromTheLastCompletion() -> None:
 def testIntervalNeverStacksWhileACopyIsOpen() -> None:
     last_added = datetime(2026, 8, 1, 19, 0, tzinfo=UTC)
     template = _buildTemplate(frozenset(), last_added, last_added, every_days=14)
-
     assert recurring.listOwedOccurrences(template, date(2026, 9, 13), last_done=None, open_copy=True) == ()
 
 
 def testIntervalFallsBackToTheLastSpawn() -> None:
-    last_added = datetime(2026, 8, 30, 19, 0, tzinfo=UTC)  # copy dropped, never completed
+    last_added = datetime(2026, 8, 30, 19, 0, tzinfo=UTC)  # the copy of this spawn is dropped
     template = _buildTemplate(frozenset(), last_added, last_added, every_days=14)
-
     assert recurring.listOwedOccurrences(template, date(2026, 9, 12), last_done=None, open_copy=False) == ()
     assert recurring.listOwedOccurrences(template, date(2026, 9, 13), last_done=None, open_copy=False) == (
         date(2026, 9, 13),
@@ -154,9 +140,7 @@ def testIntervalFallsBackToTheLastSpawn() -> None:
 def testNextDueLandsOnAnAnchorWithinAWeek() -> None:
     created = datetime(2026, 9, 7, 19, 0, tzinfo=UTC)
     template = _buildTemplate(frozenset({_MONDAY, _THURSDAY}), created, created)
-
     due = recurring.computeNextDue(template, None, open_copy=False)
-
     assert due is not None
     assert due.weekday() in {_MONDAY, _THURSDAY}
     assert 1 <= (due - datetime.now(UTC).astimezone(CONFIG.timezone).date()).days <= 7
@@ -165,24 +149,10 @@ def testNextDueLandsOnAnAnchorWithinAWeek() -> None:
 def testNextDueForAnIntervalIsCompletionPlusInterval() -> None:
     last_added = datetime(2026, 8, 1, 19, 0, tzinfo=UTC)
     template = _buildTemplate(frozenset(), last_added, last_added, every_days=14)
-
     assert recurring.computeNextDue(template, date(2026, 8, 30), open_copy=False) == date(2026, 9, 13)
 
 
-def _buildStep(step_id: str, parent: str | None, title: str) -> RecurringStep:
-    return RecurringStep(
-        id=StepId(step_id),
-        template=RecurringId('r_testtmpl'),
-        parent=StepId(parent) if parent is not None else None,
-        title=title,
-        estimate_minutes=None,
-        auto_schedule=False,
-        created=datetime(2026, 9, 1, tzinfo=UTC),
-    )
-
-
 def testCopyCarriesTheStepTreeInOrder() -> None:
-    """Every step becomes a subtask under its parent's copy, siblings in template order."""
     created = datetime(2026, 9, 7, 19, 0, tzinfo=UTC)
     template = _buildTemplate(frozenset({_MONDAY}), created, None)
     steps = {
@@ -194,7 +164,7 @@ def testCopyCarriesTheStepTreeInOrder() -> None:
             _buildStep('s_orphaned', 's_missings', 'Unreachable'),
         )
     }
-    # created sets sibling order: Moisturizer before Drink water, despite the ids
+    # siblings sort by `created` before id
     steps = {
         step_id: replace(step, created=step.created.replace(minute=index))
         for index, (step_id, step) in enumerate(steps.items())
@@ -214,28 +184,44 @@ def testCopyCarriesTheStepTreeInOrder() -> None:
     assert [task.title for task in children[root.id]] == ['Moisturizer', 'Drink water']
 
 
+def _buildStep(step_id: str, parent: str | None, title: str) -> RecurringStep:
+    return RecurringStep(
+        id=StepId(step_id),
+        template=RecurringId('r_testtmpl'),
+        parent=StepId(parent) if parent is not None else None,
+        title=title,
+        estimate_minutes=None,
+        auto_schedule=False,
+        created=datetime(2026, 9, 1, tzinfo=UTC),
+    )
+
+
 def testStepSubtreeSurvivesALoop() -> None:
     steps = {
         step.id: step
         for step in (_buildStep('s_aaaaaaaa', 's_bbbbbbbb', 'A'), _buildStep('s_bbbbbbbb', 's_aaaaaaaa', 'B'))
     }
-
     assert recurring.collectStepSubtreeIds(StepId('s_aaaaaaaa'), steps) == frozenset(
         {StepId('s_aaaaaaaa'), StepId('s_bbbbbbbb')},
     )
 
 
-def _computeLocalNoon(day: date) -> datetime:
-    return datetime.combine(day, time(12, 0), tzinfo=CONFIG.timezone).astimezone(UTC)
-
-
 @pytest.fixture(name='scratch_store')
 def openScratchStore(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Store:
-    """The demo area's Store, opened under a temp working directory."""
-    # data_root resolves against the working directory. An absolute root would reach real data
+    # data_root resolves against the working directory. When data_root is absolute, the tests write to the real data
     assert not CONFIG.data_root.is_absolute()
     monkeypatch.chdir(tmp_path)
     return store.openStore(Area('demo'))
+
+
+def testAFixedRhythmStacksAndDoesNotDriftWhenLate(scratch_store: Store) -> None:
+    last = datetime.combine(date(2026, 9, 20), time(0), tzinfo=CONFIG.timezone).astimezone(UTC)
+    template = replace(_buildTemplate(frozenset(), last, last, every_days=4), wait_for_completion=False)
+    scratch_store.saveTemplates({template.id: template})
+    assert recurring.spawnDueCopies(Area('demo'), _computeLocalNoon(date(2026, 9, 26))) == 1
+    assert recurring.spawnDueCopies(Area('demo'), _computeLocalNoon(date(2026, 9, 28))) == 1
+    # the occurrences are 9/24 and 9/28, and each deadline is `deadline_after_days` later
+    assert _listOpenCopyDeadlines(scratch_store, template.id) == [date(2026, 9, 26), date(2026, 9, 30)]
 
 
 def _listOpenCopyDeadlines(area_store: Store, template_id: RecurringId) -> list[date]:
@@ -243,17 +229,8 @@ def _listOpenCopyDeadlines(area_store: Store, template_id: RecurringId) -> list[
     return sorted(task.deadline for task in copies if task.deadline is not None)
 
 
-def testAFixedRhythmStacksAndDoesNotDriftWhenLate(scratch_store: Store) -> None:
-    """Every 4 days, not waiting: a late spawn keeps the rhythm, and open copies pile up."""
-    last = datetime.combine(date(2026, 9, 20), time(0), tzinfo=CONFIG.timezone).astimezone(UTC)
-    template = replace(_buildTemplate(frozenset(), last, last, every_days=4), wait_for_completion=False)
-    scratch_store.saveTemplates({template.id: template})
-
-    assert recurring.spawnDueCopies(Area('demo'), _computeLocalNoon(date(2026, 9, 26))) == 1
-    assert recurring.spawnDueCopies(Area('demo'), _computeLocalNoon(date(2026, 9, 28))) == 1
-
-    # occurrences 9/24 and 9/28, deadline +2 days each. The late 9/26 view did not shift 9/28
-    assert _listOpenCopyDeadlines(scratch_store, template.id) == [date(2026, 9, 26), date(2026, 9, 30)]
+def _computeLocalNoon(day: date) -> datetime:
+    return datetime.combine(day, time(12, 0), tzinfo=CONFIG.timezone).astimezone(UTC)
 
 
 def testWaitingIntervalOwesNothingWhileOpenAndCountsFromCompletion() -> None:
@@ -262,7 +239,7 @@ def testWaitingIntervalOwesNothingWhileOpenAndCountsFromCompletion() -> None:
     assert template.wait_for_completion
 
     assert recurring.listOwedOccurrences(template, date(2026, 9, 20), last_done=None, open_copy=True) == ()
-    # first due date only, not every multiple since
+    # 9/14 and 9/18 are due
     assert recurring.listOwedOccurrences(template, date(2026, 9, 20), last_done=None, open_copy=False) == (
         date(2026, 9, 14),
     )
@@ -275,15 +252,13 @@ def testWaitingIntervalOwesNothingWhileOpenAndCountsFromCompletion() -> None:
 def testWaitingAnchoredOwesOnlyTheLatestAnchorDay() -> None:
     last = _computeLocalNoon(date(2026, 8, 31))  # Monday
     template = replace(_buildTemplate(frozenset({_MONDAY}), last, last), wait_for_completion=True)
-
     owed = recurring.listOwedOccurrences(template, date(2026, 9, 16), last_done=None, open_copy=False)
-
     assert owed == (date(2026, 9, 14),)
     assert recurring.listOwedOccurrences(template, date(2026, 9, 16), last_done=None, open_copy=True) == ()
 
 
 def testDelayToNowMergesOpenCopiesIntoOneDatedToday(scratch_store: Store) -> None:
-    """Two stacked copies, one with a subtask, become one copy due today + offset."""
+    """`delayToNow()` sets the deadline of the newer copy to today plus `deadline_after_days`."""
     last = datetime.combine(date(2026, 9, 20), time(0), tzinfo=CONFIG.timezone).astimezone(UTC)
     template = replace(_buildTemplate(frozenset(), last, last, every_days=4), wait_for_completion=False)
     scratch_store.saveTemplates({template.id: template})
@@ -329,12 +304,10 @@ def testStaleMeansOpenAndPastItsDeadline() -> None:
         TaskId('t_duetoday'): replace(base, id=TaskId('t_duetoday'), deadline=date(2026, 10, 2)),
         TaskId('t_overdone'): replace(base, id=TaskId('t_overdone'), deadline=date(2026, 9, 1), status=Status.DONE),
     }
-
     assert triage.collectOverdueTaskIds(tasks, now) == frozenset({TaskId('t_overdue1')})
 
 
 def testHandSetNextDateRealignsTheRhythm(scratch_store: Store) -> None:
-    """Shower every 2 days, a day out of step: set next to tomorrow, then every 2 from there."""
     last = datetime.combine(date(2026, 10, 15), time(0), tzinfo=CONFIG.timezone).astimezone(UTC)
     shower = replace(_buildTemplate(frozenset(), last, last, every_days=2), wait_for_completion=False)
     assert recurring.computeNextDue(shower, None, open_copy=False) == date(2026, 10, 17)
@@ -349,13 +322,10 @@ def testHandSetNextDateRealignsTheRhythm(scratch_store: Store) -> None:
 
 
 def testHandSetNextDateBeatsARecentCompletion() -> None:
-    """A waiting template would count from its completion. The hand-set date wins."""
     last = _computeLocalNoon(date(2026, 10, 10))
     template = replace(_buildTemplate(frozenset(), last, last, every_days=4), next_due=date(2026, 10, 13))
     assert template.wait_for_completion
-
     owed = recurring.listOwedOccurrences(template, date(2026, 10, 13), last_done=date(2026, 10, 12), open_copy=False)
-
     assert owed == (date(2026, 10, 13),)
 
 
@@ -363,13 +333,11 @@ def testNextDueOnAnAnchoredTemplateIsRejected(tmp_path: Path) -> None:
     area_store = Store(tmp_path)
     template = _buildTemplate(frozenset({_MONDAY}), _computeLocalNoon(date(2026, 10, 1)), None)
     area_store.saveTemplates({template.id: replace(template, next_due=date(2026, 10, 20))})
-
     with pytest.raises(StoreError, match='next_due'):
         Store(tmp_path).loadTemplates()
 
 
 def testWaitingWithACopyOpenProjectsFinishingToday() -> None:
-    """Shower waits and a copy is open: the next date is today + interval, and a hand-set date wins."""
     last = _computeLocalNoon(date(2026, 9, 1))
     shower = _buildTemplate(frozenset(), last, last, every_days=2)
     today = datetime.now(UTC).astimezone(CONFIG.timezone).date()
@@ -384,7 +352,6 @@ def testWaitingWithACopyOpenProjectsFinishingToday() -> None:
 
 @st.composite
 def _buildOwedScenarioStrategy(draw: st.DrawFn) -> _OwedScenario:
-    """A template, a today, a last completion and an open-copy flag, in any consistent combination."""
     created_day = draw(st.dates(min_value=date(2026, 1, 1), max_value=date(2026, 6, 30)))
     today = created_day + timedelta(days=draw(st.integers(0, 150)))
     span = (today - created_day).days
@@ -463,7 +430,6 @@ def testASecondSpawnTheSameDaySpawnsNothing(scenario: _OwedScenario) -> None:
 
 def testADayOfTheMonthFallsOnTheLastDayOfAShortMonth() -> None:
     bill = MonthlyCadence(day=31)
-
     assert cadence.findNextAnchorDay(bill, date(2027, 1, 31)) == date(2027, 2, 28)
     assert cadence.findNextAnchorDay(bill, date(2027, 2, 28)) == date(2027, 3, 31)
     assert cadence.findNextAnchorDay(bill, date(2027, 3, 31)) == date(2027, 4, 30)
@@ -471,7 +437,6 @@ def testADayOfTheMonthFallsOnTheLastDayOfAShortMonth() -> None:
 
 def testAFebruary29DateFallsOnFebruary28OutsideLeapYears() -> None:
     birthday = YearlyCadence(month=2, day=29)
-
     assert cadence.findNextAnchorDay(birthday, date(2026, 3, 1)) == date(2027, 2, 28)
     assert cadence.findNextAnchorDay(birthday, date(2027, 2, 28)) == date(2028, 2, 29)
 
@@ -479,7 +444,6 @@ def testAFebruary29DateFallsOnFebruary28OutsideLeapYears() -> None:
 def testABirthdayIsOwedOnItsDayAndNotBefore() -> None:
     created = _computeLocalNoon(date(2026, 11, 1))
     birthday = replace(_buildTemplate(frozenset(), created, None), cadence=YearlyCadence(month=3, day=14))
-
     assert recurring.listOwedOccurrences(birthday, date(2027, 3, 13), last_done=None, open_copy=False) == ()
     owed = recurring.listOwedOccurrences(birthday, date(2027, 3, 14), last_done=None, open_copy=False)
     assert owed == (date(2027, 3, 14),)
@@ -490,7 +454,6 @@ def testABillSpawnsOnItsDayWithTheDeadlineFromThatDay(scratch_store: Store) -> N
     created = _computeLocalNoon(date(2026, 11, 1))
     bill = replace(_buildTemplate(frozenset(), created, None), cadence=MonthlyCadence(day=15))
     scratch_store.saveTemplates({bill.id: bill})
-
     assert recurring.spawnDueCopies(Area('demo'), _computeLocalNoon(date(2026, 11, 14))) == 0
     assert recurring.spawnDueCopies(Area('demo'), _computeLocalNoon(date(2026, 11, 15))) == 1
     assert _listOpenCopyDeadlines(scratch_store, bill.id) == [date(2026, 11, 17)]
@@ -501,7 +464,6 @@ def testMonthlyAndYearlyTemplatesRoundTripThroughRecurringJson(tmp_path: Path) -
     bill = replace(_buildTemplate(frozenset(), created, None), id=RecurringId('r_billbill'), cadence=MonthlyCadence(15))
     birthday = replace(_buildTemplate(frozenset(), created, None), cadence=YearlyCadence(month=3, day=14))
     Store(tmp_path).saveTemplates({bill.id: bill, birthday.id: birthday})
-
     assert Store(tmp_path).loadTemplates() == {bill.id: bill, birthday.id: birthday}
     records = json.loads((tmp_path / 'recurring.json').read_text(encoding='utf-8'))['recurring']
     assert (records['r_billbill']['day_of_month'], records['r_billbill']['date_of_year']) == (15, None)
@@ -539,7 +501,6 @@ def testAMalformedCadenceIsRejected(tmp_path: Path, cadence_keys: dict[str, obje
     record = {'title': 'Pay rent', 'auto_schedule': True, 'priority': 'medium', 'created': '2026-09-01T19:00:00+00:00'}
     payload = {'format': 1, 'recurring': {'r_malformd': {**record, **cadence_keys}}}
     (tmp_path / 'recurring.json').write_text(json.dumps(payload))
-
     with pytest.raises(StoreError, match=message):
         Store(tmp_path).loadTemplates()
 

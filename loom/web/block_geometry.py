@@ -1,8 +1,6 @@
-"""Pure geometry for the week grid: minute spans to percent boxes and overlap columns.
+"""Compute the boxes of calendar blocks from spans of minutes.
 
-Every value is in minutes since local midnight, so a DST day changes nothing here. The
-caller converts wall-clock time to minutes per day. A span outside the visible window
-maps to None, and a span across its edge is clipped.
+A span outside the window maps to None.
 """
 
 from __future__ import annotations
@@ -17,11 +15,6 @@ def computeBlockBoxes(
     day_start_minute: int,
     day_end_minute: int,
 ) -> tuple[BlockBox | None, ...]:
-    """Compute one box per span, in span order: percent geometry plus overlap sub-columns.
-
-    Overlapping spans split their group's width into columns, and a span alone gets the
-    whole lane. Columns are assigned in (start, end, position) order.
-    """
     window = day_end_minute - day_start_minute
     clipped: list[tuple[int, int] | None] = []
     for start, end in spans:
@@ -50,15 +43,14 @@ def computeBlockBoxes(
 
 
 def _assignColumns(spans: Sequence[tuple[int, int] | None]) -> list[tuple[int, int] | None]:
-    """Assign each span a (column, group column count) by interval partitioning, None for a None span.
+    """Return a (column, column count of the group) pair for each span, or None for a None span.
 
-    A group is a maximal run of transitively overlapping spans. Every member gets the same
-    column count, so their widths line up.
+    A group is a maximal run of spans that overlap transitively, and two spans that touch at an end don't overlap.
     """
     ordered = sorted((span, index) for index, span in enumerate(spans) if span is not None)
 
     placed: list[tuple[int, int] | None] = [None] * len(spans)
-    active: list[tuple[int, int]] = []  # (end_minute, column) of spans still open
+    active: list[tuple[int, int]] = []
     group: list[int] = []
     group_width = 0
 

@@ -1,9 +1,7 @@
-"""Every type that crosses a module boundary in loom.
+"""Define the types that the loom modules share.
 
-An identifier is a prefix and 8 random base32 characters: 't_' for a TaskId, 'g_' for a
-GoalId, 'e_' for an EventId, 'r_' for a RecurringId and 's_' for a StepId. Every datetime
-is timezone-aware and stored in UTC. Dates, WeeklyWindow times and WebConfig times are
-local wall-clock in the configured timezone.
+A datetime is timezone-aware and in UTC. A date, a WeeklyWindow time, and a WebConfig time are local wall-clock values
+in the configured timezone.
 """
 
 from __future__ import annotations
@@ -24,11 +22,11 @@ EventId = NewType('EventId', str)
 RecurringId = NewType('RecurringId', str)
 StepId = NewType('StepId', str)
 Color = NewType('Color', str)
-Area = NewType('Area', str)  # a data area name. The [areas.*] tables of loom.toml define the set
+Area = NewType('Area', str)  # an area has an [areas.<name>] table in loom.toml
 
-DAY_NAMES = ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')  # index = datetime.weekday()
+DAY_NAMES = ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')
 # fmt: off
-MONTH_NAMES = ('Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec')  # index = month - 1
+MONTH_NAMES = ('Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec')
 # fmt: on
 MINUTES_PER_HOUR = 60
 MINUTES_PER_DAY = 24 * MINUTES_PER_HOUR
@@ -48,7 +46,6 @@ class Priority(Enum):
     LOW = 'low'
 
     def computeSortRank(self) -> int:
-        """Sort position: HIGH sorts first."""
         match self:
             case Priority.HIGH:
                 return 0
@@ -66,8 +63,8 @@ class Reason(Enum):
 
 
 class TaskOrder(Enum):
-    DEADLINE = 'deadline'  # deadlined tasks first, then priority: the default
-    SHORTEST = 'shortest-first'  # soonest deadline, then least estimated time: quick wins before long haul
+    DEADLINE = 'deadline'
+    SHORTEST = 'shortest-first'
 
 
 class EventKind(Enum):
@@ -87,7 +84,7 @@ class Goal:
     notes: str
     created: datetime
     completed: datetime | None
-    position: int | None = None  # 1-based display order. None sorts after every positioned goal
+    position: int | None = None
 
 
 @dataclass(frozen=True)
@@ -96,32 +93,32 @@ class Task:
     title: str
     status: Status
     parent: TaskId | None
-    goal: GoalId | None  # set on root tasks only. A descendant inherits the goal of its root
+    goal: GoalId | None
     blocked_by: tuple[TaskId, ...]
     notes: str
-    estimate_minutes: int | None  # None means unestimated. Such a task stays unplaced, with no guessed estimate
-    deadline: date | None  # local calendar day, due at its end
+    estimate_minutes: int | None
+    deadline: date | None  # the task is due at the end of this local calendar day
     auto_schedule: bool
     priority: Priority
     created: datetime
     completed: datetime | None
-    origin: RecurringId | None = None  # the template this task was spawned from
-    color: str | None = None  # palette preset NAME. None falls back to the category rules, then the area color
-    not_before: datetime | None = None  # no block of this task starts earlier, e.g. before an office opens
+    origin: RecurringId | None = None  # the root task of a recurring copy has the template id. A subtask has None
+    # the value is a [palette] name
+    color: str | None = None
+    not_before: datetime | None = None
 
 
-# the children of each task. The None key groups the root tasks
 ChildIndex = dict[TaskId | None, tuple[Task, ...]]
 
 
 @dataclass(frozen=True)
 class Preferences:
-    order: TaskOrder  # the order of auto tasks in the plan and in the Auto group
+    order: TaskOrder
 
 
 @dataclass(frozen=True)
 class WeekdayCadence:
-    days: frozenset[int]  # weekday numbers, Monday = 0. The set is never empty
+    days: frozenset[int]  # the days are weekday numbers, and Monday is 0
 
 
 @dataclass(frozen=True)
@@ -131,16 +128,15 @@ class IntervalCadence:
 
 @dataclass(frozen=True)
 class MonthlyCadence:
-    day: int  # 1 to 31. In a shorter month, the cadence falls on the month's last day
+    day: int
 
 
 @dataclass(frozen=True)
 class YearlyCadence:
-    month: int  # 1 to 12
-    day: int  # February 29 falls on February 28 outside leap years
+    month: int
+    day: int
 
 
-# an anchored cadence falls on calendar dates. An interval counts days from the template's clock
 AnchoredCadence = WeekdayCadence | MonthlyCadence | YearlyCadence
 Cadence = IntervalCadence | AnchoredCadence
 
@@ -153,27 +149,26 @@ class RecurringTask:
     estimate_minutes: int | None
     auto_schedule: bool
     priority: Priority
-    goal: GoalId | None  # the goal of each spawned copy
+    goal: GoalId | None
     cadence: Cadence
-    deadline_after_days: int | None  # a copy's deadline is its occurrence date plus this. None: no deadline
-    wait_for_completion: bool  # True: one open copy at most, and an interval restarts at completion
+    deadline_after_days: int | None
+    wait_for_completion: bool
     created: datetime
-    last_added: datetime | None  # spawn cursor: the clock the next occurrence counts from
-    next_due: date | None = None  # interval only: a hand-set next occurrence, cleared once it spawns
+    last_added: datetime | None
+    next_due: date | None = None
 
 
 @dataclass(frozen=True)
 class RecurringStep:
     id: StepId
-    template: RecurringId  # the template this step belongs to
-    parent: StepId | None  # None: directly under the template. Steps nest to any depth
+    template: RecurringId
+    parent: StepId | None
     title: str
     estimate_minutes: int | None
     auto_schedule: bool
-    created: datetime  # sibling order, oldest first
+    created: datetime
 
 
-# one template's steps under each parent step. The None key groups the top level
 StepIndex = dict[StepId | None, tuple[RecurringStep, ...]]
 
 
@@ -188,11 +183,11 @@ class FixedEvent:
 class LoggedEvent:
     id: EventId
     kind: EventKind
-    at: datetime  # when the entry was written
-    start: datetime | None  # None on an ack
+    at: datetime  # the time the entry was written
+    start: datetime | None  # an ack has None as start and end
     end: datetime | None
     note: str
-    task: TaskId | None  # None when the event is unattributed
+    task: TaskId | None  # an unattributed did event has None
     source: EventSource
 
 
@@ -201,7 +196,7 @@ class PlanBlock:
     task: TaskId
     start: datetime
     end: datetime
-    chunk: int  # 1-based position among this task's chunks
+    chunk: int  # a task's chunks are numbered from 1 to `chunks`
     chunks: int
 
 
@@ -216,7 +211,7 @@ class Plan:
     generated: datetime
     blocks: tuple[PlanBlock, ...]
     unplaced: tuple[Unplaced, ...]
-    at_risk: tuple[TaskId, ...] = ()  # shortest-first only: deadlined tasks moved ahead so they fit
+    at_risk: tuple[TaskId, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -239,35 +234,32 @@ class Placement:
 
 @dataclass(frozen=True)
 class TasksByBucket:
-    """The four buckets of the standard ADHD ordering, listed and placed top to bottom."""
-
-    at_risk: tuple[Task, ...]  # deadline at risk, soonest deadline first
-    quickest: tuple[Task, ...]  # doable now, soonest deadline first, then fewest estimated minutes
-    not_yet: tuple[Task, ...]  # not_before still ahead, soonest first
-    unestimated: tuple[Task, ...]  # no estimate: listed, never placed, in input order
+    at_risk: tuple[Task, ...]
+    quickest: tuple[Task, ...]
+    not_yet: tuple[Task, ...]
+    unestimated: tuple[Task, ...]
 
     def listPlacementQueue(self) -> tuple[Task, ...]:
-        """Every placeable task, in bucket order. The unestimated bucket is left out."""
         return (*self.at_risk, *self.quickest, *self.not_yet)
 
 
 @dataclass(frozen=True)
 class OrderedPlacement:
     placement: Placement
-    at_risk: frozenset[TaskId]  # deadlined tasks that jumped the shortest-first queue
+    at_risk: frozenset[TaskId]
 
 
 @dataclass(frozen=True)
 class WeeklyWindow:
-    days: frozenset[int]  # weekday numbers, Monday = 0
+    days: frozenset[int]  # the days are weekday numbers, and Monday is 0
     start: time
     end: time
 
 
 @dataclass(frozen=True)
 class CategoryRule:
-    pattern: re.Pattern[str]  # searched against a task title, case-insensitive
-    category: str  # a palette preset name, the source of the color
+    pattern: re.Pattern[str]
+    category: str
 
 
 @dataclass(frozen=True)
@@ -280,20 +272,18 @@ class SchedulerConfig:
 @dataclass(frozen=True)
 class WebConfig:
     port: int
-    day_start: time  # top edge of the calendar grid
-    day_end: time  # bottom edge. At or before day_start, the grid runs past midnight
-    scroll_start: time  # where the grid is scrolled to on page load
+    day_start: time
+    day_end: time
+    scroll_start: time
 
     def computeGridStartMinute(self) -> int:
         return self.day_start.hour * MINUTES_PER_HOUR + self.day_start.minute
 
     def computeGridEndMinute(self) -> int:
-        """Minutes from local midnight to the bottom edge, above MINUTES_PER_DAY when the grid runs past midnight."""
         end = self.day_end.hour * MINUTES_PER_HOUR + self.day_end.minute
         return end if end > self.computeGridStartMinute() else end + MINUTES_PER_DAY
 
     def computeScrollMinute(self) -> int:
-        """Minutes from local midnight to scroll_start, above MINUTES_PER_DAY when it is after midnight."""
         scroll = self.scroll_start.hour * MINUTES_PER_HOUR + self.scroll_start.minute
         return scroll if scroll >= self.computeGridStartMinute() else scroll + MINUTES_PER_DAY
 
@@ -302,8 +292,8 @@ class WebConfig:
 class AreaConfig:
     windows: tuple[WeeklyWindow, ...]
     color: Color
-    finished: date | None  # the day the area was finished: off the switcher and unplanned, with its data kept
-    hidden: bool  # still planned, but off the switcher: reached from its + menu (the demo area)
+    finished: date | None
+    hidden: bool
 
 
 @dataclass(frozen=True)
@@ -314,34 +304,36 @@ class Config:
     scheduler: SchedulerConfig
     web: WebConfig
     areas: Mapping[Area, AreaConfig]
-    palette: Mapping[str, Color]  # the categories: named presets a task can point at
-    categories: tuple[CategoryRule, ...]  # automatic assignment, in match order. The first match wins
+    # a category name maps to a color
+    palette: Mapping[str, Color]
+    # the rules are in file order
+    categories: tuple[CategoryRule, ...]
 
 
 @dataclass(frozen=True)
 class DeadlineEntry:
     task: Task
     goal: Goal | None
-    days_remaining: int  # negative when overdue
+    days_remaining: int
     dependency_blocked: bool
-    minutes_planned: int  # minutes of this task in the current plan
+    minutes_planned: int
 
 
 class ConfigError(RuntimeError):
-    """The loom.toml file is absent or malformed."""
+    pass
 
 
 class StoreError(RuntimeError):
-    """A data file could not be read or parsed."""
+    pass
 
 
 class StoreConflictError(StoreError):
-    """The file changed on disk after this Store loaded it."""
+    pass
 
 
 class CadenceError(RuntimeError):
-    """A month, a day of the month or a date of the year is out of range."""
+    pass
 
 
 class TemplateNotFoundError(RuntimeError):
-    """No recurring template has the requested id."""
+    pass

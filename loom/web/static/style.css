@@ -1,10 +1,8 @@
-/* loom: dark, quiet, calendar-first */
-
 :root {
   color-scheme: dark;
-  /* where a row's tick box starts: summary padding 0.2 + caret 0.7 + gap 0.4 */
+  /* the left padding of a task summary, plus the .twist width, plus the summary gap */
   --tick-inset: 1.3rem;
-  /* where a child row starts inside .children: margin 1.1 + rule 1px + padding 0.7 */
+  /* the left margin, border, and padding of .children */
   --child-inset: calc(1.8rem + 1px);
   --bg: #0d1117;
   --panel: #161b22;
@@ -18,7 +16,7 @@
 }
 
 * { box-sizing: border-box; }
-/* the canvas keeps the page color while the body is held unpainted */
+/* html has the page background, so the window has the page color while the body is hidden */
 html { background: var(--bg); }
 html.restoring body { visibility: hidden; }
 body {
@@ -142,7 +140,7 @@ label { color: var(--muted); font-size: 0.85rem; }
 .tick:hover { color: #3fb950; border-color: #3fb950; background: #3fb95022; }
 .tick.undo { color: #3fb950; border-color: #3fb950; }
 .tick.undo:hover { color: transparent; border-color: var(--muted); background: transparent; }
-/* a template step's box: the same shape as a task's, but nothing to tick */
+/* .tick.inert is the box of a template step. A template step can't be ticked */
 .tick.inert { display: inline-block; cursor: default; }
 .tick.inert:hover { color: transparent; border-color: var(--muted); background: transparent; }
 .est-form { display: inline-flex; align-items: center; gap: 0.12rem; color: var(--muted); font-size: 0.68rem; }
@@ -199,7 +197,7 @@ summary.goal-head::before { content: '\25B8'; color: var(--muted); font-size: 0.
 details.goal[open] > summary.goal-head::before { content: '\25BE'; }
 details.goal > .panel { display: none; margin: 0.2rem 0 0.4rem 1rem; }
 details.goal > .goal-edit-state:checked ~ .edit-panel { display: block; }
-/* the finished line mirrors a task row's layout so its caret sits in the same slot */
+/* a finished line has the padding, gap, and caret width of a task summary, so the two carets line up */
 .finished-tasks > summary {
   cursor: pointer; color: var(--muted); font-size: 0.78rem; padding: 0.1rem 0.2rem;
   list-style: none; display: flex; align-items: center; gap: 0.4rem;
@@ -229,8 +227,7 @@ details.task > summary {
 }
 details.task > summary:hover { background: #1c2129; }
 
-/* the caret marks a task with folded content; the count says how many open steps hide
-   inside a collapsed parent, and vanishes once they are on screen */
+/* .twist is the caret slot of a task row */
 .twist { flex: none; width: 0.7rem; text-align: center; color: var(--muted); font-size: 0.75rem; }
 details.task[open] > summary > .twist { transform: rotate(90deg); }
 .sub-count {
@@ -239,15 +236,15 @@ details.task[open] > summary > .twist { transform: rotate(90deg); }
 }
 details.task[open] > summary > .sub-count { display: none; }
 
-/* row toggles: a hidden checkbox per panel, flipped by an inline label in the row.
-   The edit panel sits under the row; the add line sits below the children. */
+/* each panel of a task row has a hidden checkbox, and a label in the row toggles the checkbox */
 .panel-state { display: none; }
 .row-toggle {
   cursor: pointer; color: var(--muted); font-size: 0.78rem;
   padding: 0 0.4rem; border: 1px solid transparent; border-radius: 4px; line-height: 1.4;
 }
 .row-toggle:hover { border-color: var(--line); color: var(--text); }
-/* add lines and edit panels start where the tick boxes of their rows start */
+/* an edit panel starts at the tick box of the row. The add line of a task starts at the tick boxes of the task's
+   children */
 details.task > .panel { display: none; margin: 0.2rem 0 0.25rem var(--tick-inset); }
 details.task > .child-adder { margin-left: calc(var(--child-inset) + var(--tick-inset)); }
 details.goal > .add-form { margin-left: var(--tick-inset); }

@@ -1,38 +1,25 @@
 """Read and write the files in one area's data directory.
 
-One area directory, data/<area name>, has these files:
-
-    goals.json          id-keyed goals
-    tasks.json          id-keyed tasks
-    fixed.json          fixed events the scheduler must avoid
-    plan.json           the current schedule, rewritten by every planner run
-    plan_history.jsonl  append-only: blocks retired as their time passes
-    events.jsonl        append-only: logged reality and stale acknowledgements
-    recurring.json      id-keyed recurring templates
-    recurring_steps.json  id-keyed steps, each with its template and parent step
-    preferences.json    per-area choices, e.g. {"format": 1, "order": "shortest-first"}
-
 One tasks.json record:
 
-    "t_9m2xw4ab": {"title": "Get passport photo taken", "status": "todo",
-                   "parent": "t_7f3kq2vd", "goal": null, "blocked_by": [], "notes": "",
-                   "estimate_minutes": 30, "deadline": null, "auto_schedule": true,
-                   "priority": "high", "created": "2026-09-13T17:21:00+00:00", "completed": null,
-                   "not_before": "2026-09-14T16:00:00+00:00"}
-
-not_before, like every timestamp, is UTC.
+    "t_demoscpt": {"title": "Write demo script", "status": "todo", "parent": null,
+                   "goal": "g_shipdemo", "blocked_by": [],
+                   "notes": "Walk through ingest -> dashboard -> alerting.",
+                   "estimate_minutes": 120, "deadline": "2026-09-25", "auto_schedule": true,
+                   "priority": "high", "created": "2026-09-13T17:05:00+00:00", "completed": null,
+                   "origin": null, "color": null, "not_before": null}
 
 One events.jsonl line of each shape:
 
-    {"id": "e_k2f9dq31", "kind": "did", "at": "2026-09-13T21:04:00+00:00",
-     "start": "2026-09-13T19:30:00+00:00", "end": "2026-09-13T20:15:00+00:00",
-     "note": "Sorted passport photos", "task": "t_9m2xw4ab", "source": "manual"}
-    {"id": "e_p8s2mv7q", "kind": "ack", "at": "2026-09-15T08:30:00+00:00", "task": "t_7f3kq2vd"}
+    {"id": "e_it6sfkyt", "kind": "did", "at": "2026-09-14T01:24:18.905357+00:00",
+     "start": "2026-09-13T17:00:00+00:00", "end": "2026-09-13T18:30:00+00:00",
+     "note": "Reviewed passport requirements instead of working", "task": null, "source": "manual"}
+    {"id": "e_v4ve35mw", "kind": "ack", "at": "2026-09-14T01:24:31.684113+00:00", "task": "t_prreview"}
 
-Writes are atomic: temp file, fsync, os.replace. A save raises StoreConflictError when the
-file changed on disk after this Store read it, so an edit made by hand or by an LLM while
-the server runs is never lost. A malformed JSON file raises StoreError. A malformed .jsonl
-line is skipped and tallied.
+A save raises StoreConflictError when the file changed on disk after the Store last read or wrote the file. So an edit
+made by hand or by an LLM while the server runs isn't overwritten.
+
+An append to a .jsonl file isn't atomic, and doesn't check for a conflict.
 """
 
 from __future__ import annotations
@@ -46,7 +33,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TypeVar
 
-from loom import cadence
+from loom import cadence, values
 from loom.config import CONFIG
 from loom.vocabulary import (
     DAY_NAMES,
@@ -130,10 +117,7 @@ def _generateSlug() -> str:
 
 
 class Store:
-    """Reads and writes the files of one area directory.
-
-    A save compares the file with the version this Store last read, so load before save.
-    """
+    """Load a file before a save of the file."""
 
     def __init__(self, area_directory: Path) -> None:
         self.area_directory = area_directory
@@ -141,33 +125,18 @@ class Store:
         area_directory.mkdir(parents=True, exist_ok=True)
 
     def loadGoals(self) -> dict[GoalId, Goal]:
-        """Read goals.json, empty when the file does not exist yet.
-
-        Raises:
-            StoreError: the file is unreadable, not JSON, or a record is malformed.
-        """
         return {goal.id: goal for goal in self._loadRecords(_GOALS_FILE, 'goals', _parseGoal)}
 
     def saveGoals(self, goals: Mapping[GoalId, Goal]) -> None:
         self._saveJson(_GOALS_FILE, {'goals': {goal_id: _serializeGoal(goal) for goal_id, goal in goals.items()}})
 
     def loadTasks(self) -> dict[TaskId, Task]:
-        """Read tasks.json, empty when the file does not exist yet.
-
-        Raises:
-            StoreError: the file is unreadable, not JSON, or a record is malformed.
-        """
         return {task.id: task for task in self._loadRecords(_TASKS_FILE, 'tasks', _parseTask)}
 
     def saveTasks(self, tasks: Mapping[TaskId, Task]) -> None:
         self._saveJson(_TASKS_FILE, {'tasks': {task_id: _serializeTask(task) for task_id, task in tasks.items()}})
 
     def loadTemplates(self) -> dict[RecurringId, RecurringTask]:
-        """Read recurring.json, empty when the file does not exist yet.
-
-        Raises:
-            StoreError: the file is unreadable, not JSON, or a template is malformed.
-        """
         return {template.id: template for template in self._loadRecords(_RECURRING_FILE, 'recurring', _parseTemplate)}
 
     def saveTemplates(self, templates: Mapping[RecurringId, RecurringTask]) -> None:
@@ -175,38 +144,32 @@ class Store:
         self._saveJson(_RECURRING_FILE, {'recurring': records})
 
     def loadSteps(self) -> dict[StepId, RecurringStep]:
-        """Read recurring_steps.json, empty when the file does not exist yet.
-
-        Raises:
-            StoreError: the file is unreadable, not JSON, or a step is malformed.
-        """
         return {step.id: step for step in self._loadRecords(_STEPS_FILE, 'steps', _parseStep)}
 
     def saveSteps(self, steps: Mapping[StepId, RecurringStep]) -> None:
         self._saveJson(_STEPS_FILE, {'steps': {step_id: _serializeStep(step) for step_id, step in steps.items()}})
 
     def loadFixed(self) -> tuple[FixedEvent, ...]:
-        """Read fixed.json, empty when the file does not exist yet.
+        """Return an empty tuple when fixed.json doesn't exist.
 
         Raises:
-            StoreError: the file is unreadable, not JSON, or an event is malformed.
+            StoreError: the file can't be read or parsed, or an event is malformed.
         """
         raw = self._loadJson(_FIXED_FILE)
         if raw is None:
             return ()
-
         data_path = self.area_directory / _FIXED_FILE
         records = raw.get('events')
         if not isinstance(records, list):
             raise _reject(data_path, '"events" must be a list')
-
         return tuple(_parseFixed(raw_record, data_path) for raw_record in records)
 
     def loadPlan(self) -> Plan | None:
-        """Read plan.json, None before the first planner run.
+        """Return None when plan.json doesn't exist.
 
         Raises:
-            StoreError: plan.json is unreadable, not JSON, or a block is malformed.
+            StoreError: plan.json can't be read or parsed, or a block, an unplaced entry, or the at_risk list is
+                malformed.
         """
         raw = self._loadJson(_PLAN_FILE)
         if raw is None:
@@ -219,22 +182,16 @@ class Store:
             raise _reject(data_path, '"blocks" and "unplaced" must be lists')
 
         try:
-            generated = _readTimestamp(raw, 'generated')
-            blocks = tuple(_parseBlock(raw_record) for raw_record in raw_blocks)
-            unplaced = tuple(_parseUnplaced(raw_record) for raw_record in raw_unplaced)
+            return Plan(
+                generated=_parseTimestamp(raw.get('generated'), 'generated'),
+                blocks=tuple(_parseBlock(raw_record) for raw_record in raw_blocks),
+                unplaced=tuple(_parseUnplaced(raw_record) for raw_record in raw_unplaced),
+                at_risk=tuple(
+                    TaskId(task_id) for task_id in values.enforceStringList(raw.get('at_risk', []), 'at_risk')
+                ),
+            )
         except ValueError as exc:
             raise _reject(data_path, str(exc)) from exc
-
-        raw_at_risk = raw.get('at_risk', [])
-        if not isinstance(raw_at_risk, list) or not all(isinstance(entry, str) for entry in raw_at_risk):
-            raise _reject(data_path, '"at_risk" must be a list of task ids')
-
-        return Plan(
-            generated=generated,
-            blocks=blocks,
-            unplaced=unplaced,
-            at_risk=tuple(TaskId(entry) for entry in raw_at_risk),
-        )
 
     def savePlan(self, plan: Plan) -> None:
         payload: dict[str, object] = {
@@ -246,17 +203,16 @@ class Store:
         self._saveJson(_PLAN_FILE, payload)
 
     def loadPreferences(self) -> Preferences:
-        """Read preferences.json, the defaults when the file does not exist yet.
+        """Return _DEFAULT_PREFERENCES when preferences.json doesn't exist.
 
         Raises:
-            StoreError: the file is unreadable, not JSON, or a value is malformed.
+            StoreError: the file can't be read or parsed, or the order is malformed.
         """
         raw = self._loadJson(_PREFERENCES_FILE)
         if raw is None:
             return _DEFAULT_PREFERENCES
-
         try:
-            return Preferences(order=TaskOrder(_readString(raw, 'order')))
+            return Preferences(order=TaskOrder(values.enforceString(raw.get('order'), 'order')))
         except ValueError as exc:
             raise _reject(self.area_directory / _PREFERENCES_FILE, str(exc)) from exc
 
@@ -272,7 +228,6 @@ class Store:
             row = _serializeBlock(block)
             row['retired'] = retired_at.isoformat()
             rows.append(row)
-
         if rows:
             self._append(_HISTORY_FILE, rows)
 
@@ -292,28 +247,16 @@ class Store:
         key: str,
         parse_record: Callable[[str, object, Path], _T],
     ) -> tuple[_T, ...]:
-        """Read the id-keyed records under `key` of one JSON file, in file order.
-
-        Raises:
-            StoreError: the file is unreadable, not JSON, or a record is malformed.
-        """
         raw = self._loadJson(file_name)
         if raw is None:
             return ()
-
         data_path = self.area_directory / file_name
         records = raw.get(key)
         if not isinstance(records, dict):
             raise _reject(data_path, f'"{key}" must be an object of id-keyed records')
-
         return tuple(parse_record(raw_id, raw_record, data_path) for raw_id, raw_record in records.items())
 
     def _loadJson(self, file_name: str) -> dict[str, object] | None:
-        """Read one JSON file and record its mtime, None when the file does not exist.
-
-        Raises:
-            StoreError: the file is unreadable, not JSON, or not this format version.
-        """
         data_path = self.area_directory / file_name
         if not data_path.is_file():
             self._mtimes[file_name] = None
@@ -338,11 +281,6 @@ class Store:
         return parsed
 
     def _loadJsonl(self, file_name: str, parse_line: Callable[[object], _T]) -> tuple[_T, ...]:
-        """Read one JSONL file through parse_line, skipping and tallying malformed lines.
-
-        Raises:
-            StoreError: the file is unreadable.
-        """
         data_path = self.area_directory / file_name
         if not data_path.is_file():
             self._mtimes[file_name] = None
@@ -350,8 +288,8 @@ class Store:
 
         self._mtimes[file_name] = data_path.stat().st_mtime_ns
         try:
-            # json.dumps(ensure_ascii=False) writes U+0085 and U+2028 raw inside strings, and
-            # splitlines() splits on both. Split on '\n' alone
+            # json.dumps(ensure_ascii=False) writes U+0085, U+2028, and U+2029 raw inside strings, and splitlines()
+            # splits on each of them. Split on '\n' alone
             lines = data_path.read_text(encoding='utf-8').split('\n')
         except OSError as exc:
             raise _reject(data_path, f'unreadable: {exc}') from exc
@@ -363,7 +301,6 @@ class Store:
                 continue
             try:
                 parsed.append(parse_line(json.loads(line)))
-            # json.JSONDecodeError is a ValueError
             except ValueError as exc:
                 LOG.debug('store.rejected_line', extra={'file': str(data_path), 'line': number, 'reason': str(exc)})
                 rejected += 1
@@ -380,11 +317,6 @@ class Store:
         self._save(file_name, json.dumps({'format': _FORMAT_VERSION, **payload}, indent=2, ensure_ascii=False) + '\n')
 
     def _save(self, file_name: str, file_text: str) -> None:
-        """Write one file atomically.
-
-        Raises:
-            StoreConflictError: the file changed on disk after this Store read it.
-        """
         data_path = self.area_directory / file_name
         current = data_path.stat().st_mtime_ns if data_path.is_file() else None
         if current != self._mtimes.get(file_name):
@@ -406,7 +338,6 @@ class Store:
                 handle.write(json.dumps(row, ensure_ascii=False) + '\n')
             handle.flush()
             os.fsync(handle.fileno())
-
         self._mtimes[file_name] = data_path.stat().st_mtime_ns
 
 
@@ -417,85 +348,87 @@ def _parseGoal(raw_id: str, raw_record: object, data_path: Path) -> Goal:
     try:
         return Goal(
             id=GoalId(raw_id),
-            title=_readString(raw_record, 'title'),
-            notes=_readOptionalString(raw_record, 'notes') or '',
-            created=_readTimestamp(raw_record, 'created'),
-            completed=_readOptionalTimestamp(raw_record, 'completed'),
-            position=_readOptionalPositiveInt(raw_record, 'position'),
+            title=values.enforceString(raw_record.get('title'), 'title'),
+            notes=values.enforceOptional(raw_record.get('notes'), values.enforceString, 'notes') or '',
+            created=_parseTimestamp(raw_record.get('created'), 'created'),
+            completed=values.enforceOptional(raw_record.get('completed'), _parseTimestamp, 'completed'),
+            position=values.enforceOptional(raw_record.get('position'), values.enforcePositiveInt, 'position'),
         )
     except ValueError as exc:
         raise _reject(data_path, f'{raw_id}: {exc}') from exc
 
 
 def _parseTask(raw_id: str, raw_record: object, data_path: Path) -> Task:
-    """Construct a Task from one tasks.json record.
-
-    Raises:
-        StoreError: a field is absent or malformed. The message has the task id and the field.
-    """
     if not isinstance(raw_record, dict):
         raise _reject(data_path, f'{raw_id}: record must be an object')
 
     try:
-        parent = _readOptionalString(raw_record, 'parent')
-        goal = _readOptionalString(raw_record, 'goal')
-        origin = _readOptionalString(raw_record, 'origin')
+        parent = values.enforceOptional(raw_record.get('parent'), values.enforceString, 'parent')
+        goal = values.enforceOptional(raw_record.get('goal'), values.enforceString, 'goal')
+        origin = values.enforceOptional(raw_record.get('origin'), values.enforceString, 'origin')
         return Task(
             id=TaskId(raw_id),
-            title=_readString(raw_record, 'title'),
-            status=Status(_readString(raw_record, 'status')),
+            title=values.enforceString(raw_record.get('title'), 'title'),
+            status=Status(values.enforceString(raw_record.get('status'), 'status')),
             parent=TaskId(parent) if parent is not None else None,
             goal=GoalId(goal) if goal is not None else None,
-            blocked_by=_readTaskIds(raw_record, 'blocked_by'),
-            notes=_readOptionalString(raw_record, 'notes') or '',
-            estimate_minutes=_readOptionalPositiveInt(raw_record, 'estimate_minutes'),
-            deadline=_readOptionalDate(raw_record, 'deadline'),
-            auto_schedule=_readBool(raw_record, 'auto_schedule'),
-            priority=Priority(_readString(raw_record, 'priority')),
-            created=_readTimestamp(raw_record, 'created'),
-            completed=_readOptionalTimestamp(raw_record, 'completed'),
+            blocked_by=tuple(
+                TaskId(task_id) for task_id in values.enforceStringList(raw_record.get('blocked_by'), 'blocked_by')
+            ),
+            notes=values.enforceOptional(raw_record.get('notes'), values.enforceString, 'notes') or '',
+            estimate_minutes=values.enforceOptional(
+                raw_record.get('estimate_minutes'),
+                values.enforcePositiveInt,
+                'estimate_minutes',
+            ),
+            deadline=values.enforceOptional(raw_record.get('deadline'), _parseDate, 'deadline'),
+            auto_schedule=values.enforceBool(raw_record.get('auto_schedule'), 'auto_schedule'),
+            priority=Priority(values.enforceString(raw_record.get('priority'), 'priority')),
+            created=_parseTimestamp(raw_record.get('created'), 'created'),
+            completed=values.enforceOptional(raw_record.get('completed'), _parseTimestamp, 'completed'),
             origin=RecurringId(origin) if origin is not None else None,
-            color=_readOptionalString(raw_record, 'color'),
-            not_before=_readOptionalTimestamp(raw_record, 'not_before'),
+            color=values.enforceOptional(raw_record.get('color'), values.enforceString, 'color'),
+            not_before=values.enforceOptional(raw_record.get('not_before'), _parseTimestamp, 'not_before'),
         )
     except ValueError as exc:
         raise _reject(data_path, f'{raw_id}: {exc}') from exc
 
 
 def _parseTemplate(raw_id: str, raw_record: object, data_path: Path) -> RecurringTask:
-    """Construct a RecurringTask from one recurring.json record.
-
-    Raises:
-        StoreError: a field is absent or malformed. The message has the template id.
-    """
     if not isinstance(raw_record, dict):
         raise _reject(data_path, f'{raw_id}: record must be an object')
 
     try:
-        goal = _readOptionalString(raw_record, 'goal')
+        goal = values.enforceOptional(raw_record.get('goal'), values.enforceString, 'goal')
         template_cadence = _readCadence(raw_record)
-        next_due = _readOptionalDate(raw_record, 'next_due')
+        next_due = values.enforceOptional(raw_record.get('next_due'), _parseDate, 'next_due')
         if next_due is not None and not isinstance(template_cadence, IntervalCadence):
             raise ValueError("'next_due' applies to 'every_days' templates only. Calendar dates set their own")
         return RecurringTask(
             id=RecurringId(raw_id),
-            title=_readString(raw_record, 'title'),
-            notes=_readOptionalString(raw_record, 'notes') or '',
-            estimate_minutes=_readOptionalPositiveInt(raw_record, 'estimate_minutes'),
-            auto_schedule=_readBool(raw_record, 'auto_schedule'),
-            priority=Priority(_readString(raw_record, 'priority')),
+            title=values.enforceString(raw_record.get('title'), 'title'),
+            notes=values.enforceOptional(raw_record.get('notes'), values.enforceString, 'notes') or '',
+            estimate_minutes=values.enforceOptional(
+                raw_record.get('estimate_minutes'),
+                values.enforcePositiveInt,
+                'estimate_minutes',
+            ),
+            auto_schedule=values.enforceBool(raw_record.get('auto_schedule'), 'auto_schedule'),
+            priority=Priority(values.enforceString(raw_record.get('priority'), 'priority')),
             goal=GoalId(goal) if goal is not None else None,
             cadence=template_cadence,
-            deadline_after_days=_readOptionalDayCount(raw_record, 'deadline_after_days'),
-            # a record without the field predates it. Such an interval template waits for
-            # completion, and an anchored one stacks copies
-            wait_for_completion=_readOptionalBool(
-                raw_record,
-                'wait_for_completion',
-                default=isinstance(template_cadence, IntervalCadence),
+            deadline_after_days=values.enforceOptional(
+                raw_record.get('deadline_after_days'),
+                values.enforceNonNegativeInt,
+                'deadline_after_days',
             ),
-            created=_readTimestamp(raw_record, 'created'),
-            last_added=_readOptionalTimestamp(raw_record, 'last_added'),
+            # recurring.json records written before 2026-10-16 (8a1ced8) don't have wait_for_completion
+            wait_for_completion=values.enforceBool(
+                raw_record.get('wait_for_completion', isinstance(template_cadence, IntervalCadence)),
+                'wait_for_completion',
+            ),
+            created=_parseTimestamp(raw_record.get('created'), 'created'),
+            last_added=values.enforceOptional(raw_record.get('last_added'), _parseTimestamp, 'last_added'),
             next_due=next_due,
         )
     except (ValueError, CadenceError) as exc:
@@ -503,16 +436,10 @@ def _parseTemplate(raw_id: str, raw_record: object, data_path: Path) -> Recurrin
 
 
 def _readCadence(record: Mapping[str, object]) -> Cadence:
-    """Read the one cadence key a template record sets.
-
-    Raises:
-        ValueError: no cadence key is set, or more than one is.
-        CadenceError: a day of the month or a date of the year is out of range.
-    """
-    day_numbers = _readDayNumbers(record, 'days')
-    every_days = _readOptionalPositiveInt(record, 'every_days')
-    day_of_month = _readOptionalPositiveInt(record, 'day_of_month')
-    raw_date_of_year = _readOptionalString(record, 'date_of_year')
+    day_numbers = values.enforceOptional(record.get('days'), _parseDayNumbers, 'days') or frozenset()
+    every_days = values.enforceOptional(record.get('every_days'), values.enforcePositiveInt, 'every_days')
+    day_of_month = values.enforceOptional(record.get('day_of_month'), values.enforcePositiveInt, 'day_of_month')
+    raw_date_of_year = values.enforceOptional(record.get('date_of_year'), values.enforceString, 'date_of_year')
     keys = "'days', 'every_days', 'day_of_month' or 'date_of_year'"
     given = [bool(day_numbers), every_days is not None, day_of_month is not None, raw_date_of_year is not None]
     if sum(given) > 1:
@@ -530,24 +457,23 @@ def _readCadence(record: Mapping[str, object]) -> Cadence:
 
 
 def _parseStep(raw_id: str, raw_record: object, data_path: Path) -> RecurringStep:
-    """Construct a RecurringStep from one recurring_steps.json record.
-
-    Raises:
-        StoreError: a field is absent or malformed. The message has the step id.
-    """
     if not isinstance(raw_record, dict):
         raise _reject(data_path, f'{raw_id}: record must be an object')
 
     try:
-        parent = _readOptionalString(raw_record, 'parent')
+        parent = values.enforceOptional(raw_record.get('parent'), values.enforceString, 'parent')
         return RecurringStep(
             id=StepId(raw_id),
-            template=RecurringId(_readString(raw_record, 'template')),
+            template=RecurringId(values.enforceString(raw_record.get('template'), 'template')),
             parent=StepId(parent) if parent is not None else None,
-            title=_readString(raw_record, 'title'),
-            estimate_minutes=_readOptionalPositiveInt(raw_record, 'estimate_minutes'),
-            auto_schedule=_readBool(raw_record, 'auto_schedule'),
-            created=_readTimestamp(raw_record, 'created'),
+            title=values.enforceString(raw_record.get('title'), 'title'),
+            estimate_minutes=values.enforceOptional(
+                raw_record.get('estimate_minutes'),
+                values.enforcePositiveInt,
+                'estimate_minutes',
+            ),
+            auto_schedule=values.enforceBool(raw_record.get('auto_schedule'), 'auto_schedule'),
+            created=_parseTimestamp(raw_record.get('created'), 'created'),
         )
     except ValueError as exc:
         raise _reject(data_path, f'{raw_id}: {exc}') from exc
@@ -559,9 +485,9 @@ def _parseFixed(raw_record: object, data_path: Path) -> FixedEvent:
 
     try:
         event = FixedEvent(
-            title=_readString(raw_record, 'title'),
-            start=_readTimestamp(raw_record, 'start'),
-            end=_readTimestamp(raw_record, 'end'),
+            title=values.enforceString(raw_record.get('title'), 'title'),
+            start=_parseTimestamp(raw_record.get('start'), 'start'),
+            end=_parseTimestamp(raw_record.get('end'), 'end'),
         )
     except ValueError as exc:
         raise _reject(data_path, f'fixed event: {exc}') from exc
@@ -577,11 +503,11 @@ def _parseBlock(raw_record: object) -> PlanBlock:
         raise ValueError('block must be an object')
 
     block = PlanBlock(
-        task=TaskId(_readString(raw_record, 'task')),
-        start=_readTimestamp(raw_record, 'start'),
-        end=_readTimestamp(raw_record, 'end'),
-        chunk=_readPositiveInt(raw_record, 'chunk'),
-        chunks=_readPositiveInt(raw_record, 'chunks'),
+        task=TaskId(values.enforceString(raw_record.get('task'), 'task')),
+        start=_parseTimestamp(raw_record.get('start'), 'start'),
+        end=_parseTimestamp(raw_record.get('end'), 'end'),
+        chunk=values.enforcePositiveInt(raw_record.get('chunk'), 'chunk'),
+        chunks=values.enforcePositiveInt(raw_record.get('chunks'), 'chunks'),
     )
     if block.end <= block.start:
         raise ValueError(f'block for {block.task} ends before it starts')
@@ -592,47 +518,42 @@ def _parseBlock(raw_record: object) -> PlanBlock:
 def _parseUnplaced(raw_record: object) -> Unplaced:
     if not isinstance(raw_record, dict):
         raise ValueError('unplaced entry must be an object')
-
-    return Unplaced(task=TaskId(_readString(raw_record, 'task')), reason=Reason(_readString(raw_record, 'reason')))
+    return Unplaced(
+        task=TaskId(values.enforceString(raw_record.get('task'), 'task')),
+        reason=Reason(values.enforceString(raw_record.get('reason'), 'reason')),
+    )
 
 
 def _parseEvent(raw_record: object) -> LoggedEvent:
-    """Construct a LoggedEvent from one events.jsonl line.
-
-    An ack has no interval and no note. A did has both timestamps.
-
-    Raises:
-        ValueError: a field is absent or malformed.
-    """
     if not isinstance(raw_record, dict):
         raise ValueError('event must be an object')
 
-    kind = EventKind(_readString(raw_record, 'kind'))
-    task_text = _readOptionalString(raw_record, 'task')
+    kind = EventKind(values.enforceString(raw_record.get('kind'), 'kind'))
+    task_text = values.enforceOptional(raw_record.get('task'), values.enforceString, 'task')
     task = TaskId(task_text) if task_text is not None else None
     match kind:
         case EventKind.DID:
-            start = _readTimestamp(raw_record, 'start')
-            end = _readTimestamp(raw_record, 'end')
+            start = _parseTimestamp(raw_record.get('start'), 'start')
+            end = _parseTimestamp(raw_record.get('end'), 'end')
             if end <= start:
                 raise ValueError('event ends before it starts')
             return LoggedEvent(
-                id=EventId(_readString(raw_record, 'id')),
+                id=EventId(values.enforceString(raw_record.get('id'), 'id')),
                 kind=kind,
-                at=_readTimestamp(raw_record, 'at'),
+                at=_parseTimestamp(raw_record.get('at'), 'at'),
                 start=start,
                 end=end,
-                note=_readOptionalString(raw_record, 'note') or '',
+                note=values.enforceOptional(raw_record.get('note'), values.enforceString, 'note') or '',
                 task=task,
-                source=EventSource(_readString(raw_record, 'source')),
+                source=EventSource(values.enforceString(raw_record.get('source'), 'source')),
             )
         case EventKind.ACK:
             if task is None:
                 raise ValueError('an ack must name a task')
             return LoggedEvent(
-                id=EventId(_readString(raw_record, 'id')),
+                id=EventId(values.enforceString(raw_record.get('id'), 'id')),
                 kind=kind,
-                at=_readTimestamp(raw_record, 'at'),
+                at=_parseTimestamp(raw_record.get('at'), 'at'),
                 start=None,
                 end=None,
                 note='',
@@ -689,7 +610,6 @@ def _serializeTemplate(template: RecurringTask) -> dict[str, object]:
 
 
 def _serializeCadence(template_cadence: Cadence) -> dict[str, object]:
-    """Serialize the cadence keys of a template record. Every key is written, the unused ones empty."""
     unused: dict[str, object] = {'days': [], 'every_days': None, 'day_of_month': None, 'date_of_year': None}
     match template_cadence:
         case WeekdayCadence(days=days):
@@ -740,122 +660,30 @@ def _serializeEvent(event: LoggedEvent) -> dict[str, object]:
             return {'id': event.id, 'kind': event.kind.value, 'at': event.at.isoformat(), 'task': event.task}
 
 
-def _readString(record: Mapping[str, object], key: str) -> str:
-    value = record.get(key)
-    if not isinstance(value, str):
-        raise ValueError(f'{key!r} must be a string')
-
-    return value
-
-
-def _readOptionalString(record: Mapping[str, object], key: str) -> str | None:
-    value = record.get(key)
-    if value is not None and not isinstance(value, str):
-        raise ValueError(f'{key!r} must be a string or null')
-
-    return value
-
-
-def _readBool(record: Mapping[str, object], key: str) -> bool:
-    value = record.get(key)
-    if not isinstance(value, bool):
-        raise ValueError(f'{key!r} must be true or false')
-
-    return value
-
-
-def _readOptionalBool(record: Mapping[str, object], key: str, *, default: bool) -> bool:
-    if key not in record:
-        return default
-
-    return _readBool(record, key)
-
-
-def _readPositiveInt(record: Mapping[str, object], key: str) -> int:
-    value = record.get(key)
-    # bool subclasses int. Reject it too
-    if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
-        raise ValueError(f'{key!r} must be a positive integer')
-
-    return value
-
-
-def _readOptionalPositiveInt(record: Mapping[str, object], key: str) -> int | None:
-    if record.get(key) is None:
-        return None
-
-    return _readPositiveInt(record, key)
-
-
-def _readOptionalDayCount(record: Mapping[str, object], key: str) -> int | None:
-    value = record.get(key)
-    if value is None:
-        return None
-    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
-        raise ValueError(f'{key!r} must be a whole number of days or null')
-
-    return value
-
-
-def _readTimestamp(record: Mapping[str, object], key: str) -> datetime:
-    raw_timestamp = _readString(record, key)
+def _parseTimestamp(value: object, name: str) -> datetime:
+    raw_timestamp = values.enforceString(value, name)
     try:
         timestamp = datetime.fromisoformat(raw_timestamp)
     except ValueError as exc:
-        raise ValueError(f'{key!r}: {raw_timestamp!r} is not an ISO-8601 timestamp') from exc
-
+        raise ValueError(f'{name}: {raw_timestamp!r} is not an ISO-8601 timestamp') from exc
     if timestamp.tzinfo is None:
-        raise ValueError(f'{key!r}: {raw_timestamp!r} has no timezone')
-
+        raise ValueError(f'{name}: {raw_timestamp!r} has no timezone')
     return timestamp.astimezone(UTC)
 
 
-def _readOptionalTimestamp(record: Mapping[str, object], key: str) -> datetime | None:
-    if record.get(key) is None:
-        return None
-
-    return _readTimestamp(record, key)
-
-
-def _readOptionalDate(record: Mapping[str, object], key: str) -> date | None:
-    if record.get(key) is None:
-        return None
-
-    raw_date = _readString(record, key)
+def _parseDate(value: object, name: str) -> date:
+    raw_date = values.enforceString(value, name)
     try:
         return date.fromisoformat(raw_date)
     except ValueError as exc:
-        raise ValueError(f'{key!r}: {raw_date!r} is not a YYYY-MM-DD date') from exc
+        raise ValueError(f'{name}: {raw_date!r} is not a YYYY-MM-DD date') from exc
 
 
-def _readDayNumbers(record: Mapping[str, object], key: str) -> frozenset[int]:
-    value = record.get(key)
-    if value is None:
-        return frozenset()
-    if not isinstance(value, list):
-        raise ValueError(f'{key!r} must be a list of day names')
-
-    numbers = set()
-    for name in value:
-        if not isinstance(name, str) or name not in DAY_NAMES:
-            raise ValueError(f'{key!r} entries must be one of {", ".join(DAY_NAMES)}')
-        numbers.add(DAY_NAMES.index(name))
-
-    return frozenset(numbers)
-
-
-def _readTaskIds(record: Mapping[str, object], key: str) -> tuple[TaskId, ...]:
-    value = record.get(key)
-    if not isinstance(value, list):
-        raise ValueError(f'{key!r} must be a list of task ids')
-
-    ids = []
-    for item in value:
-        if not isinstance(item, str):
-            raise ValueError(f'{key!r} must be a list of task ids')
-        ids.append(TaskId(item))
-
-    return tuple(ids)
+def _parseDayNumbers(value: object, name: str) -> frozenset[int]:
+    day_names = values.enforceStringList(value, name)
+    if not all(day_name in DAY_NAMES for day_name in day_names):
+        raise ValueError(f'{name} entries must be one of {", ".join(DAY_NAMES)}')
+    return frozenset(DAY_NAMES.index(day_name) for day_name in day_names)
 
 
 def _reject(data_path: Path, reason: str) -> StoreError:

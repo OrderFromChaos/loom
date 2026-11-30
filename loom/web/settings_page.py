@@ -1,9 +1,4 @@
-"""Render the settings page: the area's hours and calendar color, then the shared colors.
-
-Every section edits loom.toml in place and restarts the server, because CONFIG parses
-once at startup. The palette and category sections are global. The hours and calendar
-color belong to the page's area.
-"""
+"""Render the settings page of an area."""
 
 from __future__ import annotations
 
@@ -15,7 +10,6 @@ from loom.web.web_vocabulary import View
 
 
 def renderSettingsPage(area: Area, *, saved: bool) -> str:
-    """Render the settings page. `saved` shows the after-restart confirmation banner."""
     notice = ''
     if saved:
         notice = '<div class="banner"><strong>Saved.</strong> The server restarted with the new config.</div>'
@@ -76,11 +70,6 @@ def _renderLinesForm(
     rows: int,
     lines: str,
 ) -> str:
-    """Render the save form for `setting`, with `lines` in a textarea of `rows` rows.
-
-    Raises:
-        Nothing: the lines are escaped, and the call reads no file.
-    """
     textarea = f'<textarea name="{setting}" rows="{rows}" spellcheck="false">{page_shell.escapeHtml(lines)}</textarea>'
     return _renderSaveForm(area, setting, textarea)
 

@@ -1,6 +1,3 @@
-// Two drag interactions, nothing more: drag on empty day space to prefill the log form,
-// and drag a block's bottom handle to change its duration. Blocks never move sideways.
-
 (function () {
   'use strict';
 
@@ -12,7 +9,7 @@
   const dayEnd = parseInt(week.dataset.dayEnd, 10);
   const SNAP = 5;
 
-  // land the initial view at the configured hour; earlier hours stay a scroll away
+  // scroll the grid to the scroll_start time of loom.toml
   const scrollBox = document.querySelector('.week-scroll');
   const scrollStart = parseInt(week.dataset.scrollStart, 10);
   const firstBody = document.querySelector('.day-body');
@@ -21,8 +18,9 @@
     scrollBox.scrollTop = ratio * firstBody.getBoundingClientRect().height;
   }
 
-  let drag = null;   // { body, date, startY, ghost }
-  let resize = null; // { block, startY, origHeight, origStyleHeight, minutesPerPixel }
+  // drag is { body, date, startY, ghost }. resize is { block, startY, origHeight, origStyleHeight, minutesPerPixel }
+  let drag = null;
+  let resize = null;
 
   function minutesAt(body, clientY) {
     const rect = body.getBoundingClientRect();
@@ -49,7 +47,7 @@
     return parseInt(h, 10) * 60 + parseInt(m, 10);
   }
 
-  // ── drag on empty space: prefill the log form ─────────────────────────────
+  // ── fill the log form from a drag on empty space ──────────────────────────
 
   function endDrag(commit, clientY) {
     if (!drag) return;
@@ -61,7 +59,7 @@
     drag = null;
     if (!commit || to - from < SNAP) return;
 
-    // a selection in the past-midnight strip belongs to the next calendar day
+    // a minute past 24:00 is on the next calendar day
     let day = date;
     if (from >= 24 * 60) {
       day = shiftDate(date, 1);
@@ -89,7 +87,7 @@
     event.preventDefault();
   });
 
-  // ── drag a bottom handle: resize the block ────────────────────────────────
+  // ── resize a block from a drag on the bottom handle ───────────────────────
 
   week.addEventListener('mousedown', (event) => {
     const handle = event.target.closest('.resize-handle');
@@ -137,7 +135,7 @@
     fetch(block.dataset.endpoint, { method: 'POST', body }).then(() => window.location.reload());
   }
 
-  // ── shared pointer plumbing ───────────────────────────────────────────────
+  // ── mouse and key handlers of both drags ──────────────────────────────────
 
   window.addEventListener('mousemove', (event) => {
     if (drag) {

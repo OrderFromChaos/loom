@@ -1,5 +1,4 @@
-// A click anywhere on a date field opens the browser's calendar picker, instead of
-// dropping a cursor into one segment of the typed MM/DD/YYYY text. Typing still works.
+// By default, the browser puts the cursor in one segment of the date text on a click on a date input.
 
 (function () {
   'use strict';
@@ -8,7 +7,7 @@
     const input = event.target;
     if (!(input instanceof HTMLInputElement) || input.type !== 'date') return;
     if (typeof input.showPicker !== 'function') return;
-    // showPicker throws when the picker is already open; the field still works as typed
+    // showPicker() throws for a read-only input and for a call without user activation
     try { input.showPicker(); } catch { /* nothing to do */ }
   });
 })();

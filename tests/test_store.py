@@ -1,6 +1,6 @@
-"""Round-trip and conflict-guard tests for loom.store, against real temp directories.
+"""Tests for `Store`.
 
-Run from the project root, where loom.toml lives:
+Run from the project root. `loom.config` reads ./loom.toml on import:
 
     $ uv run pytest tests/test_store.py
 """
@@ -32,10 +32,6 @@ from loom.vocabulary import (
 )
 
 
-def _buildTaskIdStrategy() -> st.SearchStrategy[TaskId]:
-    return st.from_regex(r't_[a-z2-7]{8}', fullmatch=True).map(TaskId)
-
-
 def _buildGoalIdStrategy() -> st.SearchStrategy[GoalId]:
     return st.from_regex(r'g_[a-z2-7]{8}', fullmatch=True).map(GoalId)
 
@@ -63,9 +59,11 @@ def _buildTaskStrategy() -> st.SearchStrategy[Task]:
     )
 
 
-def _buildDidEventStrategy() -> st.SearchStrategy[LoggedEvent]:
-    """Generate 'did' events whose end always follows their start, as the parse gate requires."""
+def _buildTaskIdStrategy() -> st.SearchStrategy[TaskId]:
+    return st.from_regex(r't_[a-z2-7]{8}', fullmatch=True).map(TaskId)
 
+
+def _buildDidEventStrategy() -> st.SearchStrategy[LoggedEvent]:
     def build(
         event_id: EventId,
         at: datetime,
@@ -74,11 +72,6 @@ def _buildDidEventStrategy() -> st.SearchStrategy[LoggedEvent]:
         note: str,
         task: TaskId | None,
     ) -> LoggedEvent:
-        """Assemble the event from a start plus a positive duration.
-
-        Raises:
-            OverflowError: start plus minutes leaves the datetime range (unreachable at these bounds).
-        """
         return LoggedEvent(
             id=event_id,
             kind=EventKind.DID,
@@ -153,11 +146,9 @@ def testAckEventSurvivesARoundTrip(tmp_path: Path) -> None:
 def testSaveRefusesAFileThisStoreNeverRead(tmp_path: Path) -> None:
     early = Store(tmp_path)
     early.loadTasks()
-
     other = Store(tmp_path)
     other.loadTasks()
     other.saveTasks({})
-
     with pytest.raises(StoreConflictError):
         early.saveTasks({})
 
@@ -165,15 +156,12 @@ def testSaveRefusesAFileThisStoreNeverRead(tmp_path: Path) -> None:
 def testMalformedEventLineIsSkippedNotFatal(tmp_path: Path) -> None:
     good = '{"id": "e_abcdefgh", "kind": "ack", "at": "2026-09-15T08:30:00+00:00", "task": "t_abcdefgh"}'
     (tmp_path / 'events.jsonl').write_text(good + '\nnot json at all\n', encoding='utf-8')
-
     events = Store(tmp_path).loadEvents()
-
     assert len(events) == 1
     assert events[0].kind is EventKind.ACK
 
 
 def testMalformedTasksFileRaisesStoreError(tmp_path: Path) -> None:
     (tmp_path / 'tasks.json').write_text('{"format": 1, "tasks": {"t_x": {"title": 3}}}', encoding='utf-8')
-
     with pytest.raises(StoreError):
         Store(tmp_path).loadTasks()

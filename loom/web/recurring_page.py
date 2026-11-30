@@ -1,10 +1,4 @@
-"""Render the recurring page: maintenance templates and their cadence.
-
-Each template card has the copy it spawns and when, then its step tree. Every spawned
-copy gets the steps as subtasks. A step row has the same row tools as a task row (edit,
-+). The edit panel has the task edit fields plus the cadence fields. Spawned copies are
-in the tasks tree, and this page has only an open-copy count for them.
-"""
+"""Render the recurring page."""
 
 from __future__ import annotations
 
@@ -45,7 +39,6 @@ def renderRecurringPage(
     goals: Mapping[GoalId, Goal],
     tasks: Mapping[TaskId, Task],
 ) -> str:
-    """Render the recurring page: one card per template, then the add form."""
     context = _RecurringContext(
         area=area,
         here=f'/{area}/recurring',
@@ -81,11 +74,6 @@ def _renderTemplateCard(
     last_done: date | None,
     step_children: StepIndex,
 ) -> str:
-    """Render one template card: badges, add-step, the cadence corrections, step tree, edit panel.
-
-    Delay to now is offered while a copy is open. Pull ahead is offered unless the template
-    waits for completion and a copy is already open, because that would be a second copy.
-    """
     goal = context.goals.get(template.goal) if template.goal is not None else None
     badges = [f'<span class="badge">{_formatCadence(template.cadence)}</span>']
     if template.deadline_after_days is not None:
@@ -107,7 +95,8 @@ def _renderTemplateCard(
         if due is not None and isinstance(template.cadence, IntervalCadence):
             badges.append(_renderNextDueForm(context, template, due))
         elif due is not None and not (template.wait_for_completion and open_copies):
-            # a waiting anchored template is not spawned again until the open copy is done
+            # a template with an `AnchoredCadence` that waits for completion doesn't spawn while a copy is open. The
+            # next anchor day then isn't the next due date
             badges.append(f'<span class="badge">next {due.isoformat()}</span>')
 
     template_path = f'/{context.area}/recurring/{template.id}'
@@ -140,7 +129,6 @@ def _renderTemplateCard(
 
 
 def _renderNextDueForm(context: _RecurringContext, template: RecurringTask, due: date) -> str:
-    """Render the interval's next date as an editable field. Setting a day realigns the rhythm."""
     return (
         f'<form method="post" action="/{context.area}/recurring/{template.id}/next" class="inline-form next-form">'
         f'<input type="hidden" name="return_to" value="{page_shell.escapeHtml(context.here)}">'
@@ -151,7 +139,7 @@ def _renderNextDueForm(context: _RecurringContext, template: RecurringTask, due:
 
 
 def _renderStepTree(context: _RecurringContext, template: RecurringTask, children: StepIndex) -> str:
-    """Render the template's steps as nested rows. The walk uses an explicit stack."""
+    """The walk uses an explicit stack, so a step tree deeper than the Python recursion limit still renders."""
     parts: list[str] = []
     stack: list[RecurringStep | str] = list(reversed(children.get(None, ())))
     seen: set[StepId] = set()
@@ -179,7 +167,6 @@ def _renderStepTree(context: _RecurringContext, template: RecurringTask, childre
 
 
 def _renderStepRow(step: RecurringStep, *, has_children: bool) -> str:
-    """Render a step like a task row, with an inert tick box. A step is ticked on each copy."""
     caret = f'<span class="twist">{"&#9656;" if has_children else ""}</span>'
     tick = '<span class="tick inert" title="ticked on each spawned copy, in the tasks view"></span>'
     badges = ''
@@ -218,7 +205,6 @@ def _renderStepEditPanel(context: _RecurringContext, step: RecurringStep) -> str
 
 
 def _renderStepAddForm(context: _RecurringContext, template: RecurringTask, parent: StepId | None) -> str:
-    """Render the add-a-step line: under `parent`, or at the template's top level when it is None."""
     parent_field = f'<input type="hidden" name="parent" value="{parent}">' if parent is not None else ''
     return (
         f'<form method="post" action="/{context.area}/recurring/{template.id}/steps/add" class="add-form">'
@@ -231,7 +217,6 @@ def _renderStepAddForm(context: _RecurringContext, template: RecurringTask, pare
 
 
 def _renderTemplateEditPanel(context: _RecurringContext, template: RecurringTask) -> str:
-    """Render the collapsed edit panel: the task-like fields plus cadence, then delete."""
     template_path = f'/{context.area}/recurring/{template.id}'
     estimate = template.estimate_minutes if template.estimate_minutes is not None else ''
     deadline_after = template.deadline_after_days if template.deadline_after_days is not None else ''
@@ -290,10 +275,6 @@ def _renderTemplateAddForm(context: _RecurringContext) -> str:
 
 
 def _renderCadenceFields(template_cadence: Cadence | None) -> str:
-    """Render the four cadence choices with the template's cadence filled in.
-
-    With a None cadence, every field is blank.
-    """
     fields = _readCadenceFields(template_cadence)
     months = (('', '\u2014'), *((str(number), name) for number, name in enumerate(MONTH_NAMES, start=1)))
     return (
@@ -336,10 +317,8 @@ def _formatCadence(template_cadence: Cadence) -> str:
 
 
 def _formatOrdinal(number: int) -> str:
-    # 11th, 12th and 13th take th, unlike 1st, 2nd and 3rd
     if number % 100 in {11, 12, 13}:
         return f'{number}th'
-
     return f'{number}{({1: "st", 2: "nd", 3: "rd"}).get(number % 10, "th")}'
 
 
@@ -354,7 +333,6 @@ def _renderDayCheckboxes(selected: frozenset[int]) -> str:
 def _formatDays(days: frozenset[int]) -> str:
     if len(days) == len(DAY_NAMES):
         return 'every day'
-
     return ', '.join(DAY_NAMES[number] for number in sorted(days))
 
 
@@ -369,8 +347,8 @@ def _renderGoalSelect(goals: Mapping[GoalId, Goal], selected: GoalId | None) -> 
 
 @dataclass(frozen=True)
 class _CadenceFields:
-    days: frozenset[int]  # the checked weekday boxes
-    every_days: str  # each str field is an input's value, blank for a cadence of another kind
+    days: frozenset[int]
+    every_days: str
     day_of_month: str
     year_month: str
     year_day: str
@@ -379,6 +357,6 @@ class _CadenceFields:
 @dataclass(frozen=True)
 class _RecurringContext:
     area: Area
-    here: str  # this page's URL, the return target of every form on it
+    here: str
     goals: Mapping[GoalId, Goal]
     today: date

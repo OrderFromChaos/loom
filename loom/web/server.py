@@ -1,8 +1,4 @@
-"""HTTP plumbing: the route table, dispatch, and the server.
-
-Zero cache: every GET re-reads the data files through the store's parse gate. An edit made by hand or by an LLM is on
-the next refresh, and a malformed file gets an error page with the file's path. Mutations are plain form POSTs answered
-with 303 redirects, and a route that changes tasks re-plans the area before the redirect.
+"""Serve the web UI over HTTP.
 
 Each connection is read on a separate thread. A browser can open a connection and leave the connection idle, and an idle
 connection blocks only the thread that reads the connection. Route handlers and housekeeping run one at a time under
@@ -44,16 +40,11 @@ _CONNECTION_TIMEOUT_SECONDS = 30
 LOG = logging.getLogger('loom')
 _REQUEST_LOCK = threading.Lock()
 
-_HOME_AREA = Area('work')  # where GET / redirects, set by serveForever from the CLI
-_PORT = 0  # the listening port, set by serveForever. A settings restart reuses it
+_HOME_AREA = Area('work')
+_PORT = 0
 
 
 def serveForever(home: Area, port: int) -> int:
-    """Serve requests and, between them, keep recurring copies spawned in every area.
-
-    Housekeeping runs at startup and then every `_HOUSEKEEPING_SECONDS`, so a copy appears on the date of the occurrence
-    without anyone opening the page.
-    """
     global _HOME_AREA, _PORT
     _HOME_AREA = home
     _PORT = port
@@ -80,7 +71,6 @@ def serveForever(home: Area, port: int) -> int:
 
 
 def _housekeep(now: datetime) -> None:
-    """Spawn owed recurring copies in every open area. A broken area is logged and skipped."""
     for area in config.listOpenAreas():
         try:
             view_routes.refreshArea(area, now)
@@ -89,7 +79,6 @@ def _housekeep(now: datetime) -> None:
 
 
 def _dispatch(handler: _Handler, method: HTTPMethod) -> None:
-    """Match the path against the route table, run the handler, translate errors to pages."""
     split = urlsplit(handler.path)
     query = dict(parse_qsl(split.query))
     form: dict[str, str] = {}
@@ -108,7 +97,8 @@ def _dispatch(handler: _Handler, method: HTTPMethod) -> None:
             except FormError as exc:
                 response = responses.buildErrorPage(HTTPStatus.BAD_REQUEST, 'That form did not parse', str(exc))
             except ConfigError as exc:
-                # a ConfigError on a POST is a rejected form value. Answer the POST as a form error
+                # when the request is a POST, a ConfigError is usually a form value that `live_config` rejects. Answer
+                # with a form error
                 if method is HTTPMethod.POST:
                     response = responses.buildErrorPage(HTTPStatus.BAD_REQUEST, 'That form did not parse', str(exc))
                 else:
@@ -122,8 +112,6 @@ def _dispatch(handler: _Handler, method: HTTPMethod) -> None:
                 response = responses.buildErrorPage(HTTPStatus.INTERNAL_SERVER_ERROR, heading, str(exc))
             _send(handler, response)
             if response.restart:
-                # exec replaces this process in place, so the new CONFIG loads and the listening socket reopens on the
-                # same port a moment later
                 handler.wfile.flush()
                 LOG.info('server.restarting', extra={'reason': 'settings saved'})
                 os.execv(

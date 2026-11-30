@@ -1,12 +1,6 @@
-"""The frame every page shares, and the small pieces of markup several pages render.
+"""Render the frame of each page, and the small pieces of markup that several pages share.
 
-renderPage wraps a page body in the <head>, the view tabs and the area switcher. The
-switcher has a link per open area, underlined in its calendar color and in readAreaOrder
-order (drag one to reorder), then a + menu to add an area, open a hidden one (the demo
-area) or reopen a finished one. A hidden or finished area that is being viewed is first,
-struck through when finished.
-
-Pass every interpolated value through escapeHtml().
+Pass every interpolated value through `escapeHtml()`.
 """
 
 from __future__ import annotations
@@ -26,7 +20,6 @@ def renderPage(
     active: View,
     body_html: str,
 ) -> str:
-    """Wrap a page body in the shared shell. `active` highlights the current tab."""
     tabs = '\n'.join(
         f'<a class="{"tab active" if view is active else "tab"}" href="/{area}/{view.value}">{view.value.title()}</a>'
         for view in View
@@ -84,7 +77,6 @@ def escapeHtml(raw_text: str) -> str:
 
 
 def _listSwitcherAreas() -> tuple[Area, ...]:
-    """List the open, unhidden areas: numbered ones by their order, then the rest in file order."""
     order = live_config.readAreaOrder()
     in_file = list(CONFIG.areas)
     return tuple(
@@ -106,12 +98,10 @@ def _renderAreaLink(candidate: Area, area: Area, active: View) -> str:
     color = f' style="--area-color:{escapeHtml(CONFIG.areas[candidate].color)}"'
     if candidate == area:
         return f'<span class="area-now{finished}"{color}{drag}>{candidate}</span>'
-
     return f'<a class="area-link{finished}" href="/{candidate}/{active.value}"{color}{drag}>{candidate}</a>'
 
 
 def _renderAreaMenu(area: Area) -> str:
-    """Render the + beside the switcher: add an area, the hidden areas, and the finished ones to reopen."""
     NEW_AREA_COLOR = '#e3b341'
     hidden = ''.join(
         f'<li><a href="/{name}/tasks">{name}</a></li>'
@@ -130,8 +120,8 @@ def _renderAreaMenu(area: Area) -> str:
         f'<details class="area-menu"><summary title="add an area, or open a hidden or finished one">+</summary>'
         f'<div class="area-menu-panel">'
         f'<form method="post" action="/{area}/areas/add" class="add-form">'
-        # the browser's color popup opens to the right of its input, and this menu is at
-        # the right edge of the window. Keep the swatch first
+        # the color popup of a browser opens to the right of the color input, and this menu is at the right edge of the
+        # window. Keep the color input first
         f'<input type="color" name="color" value="{NEW_AREA_COLOR}" title="calendar color">'
         f'<input type="text" name="name" required placeholder="new area">'
         f'<button class="button small">Add</button></form>'
@@ -149,7 +139,7 @@ def renderPostButton(
     title: str | None = None,
     hidden_fields: Sequence[tuple[str, str]] = (),
 ) -> str:
-    """Render a form whose one button posts to `action`. Only label_html goes in unescaped."""
+    """`label_html`, `button_class`, and `form_class` go in unescaped. The other values are escaped."""
     fields = ''
     if return_to is not None:
         fields += f'<input type="hidden" name="return_to" value="{escapeHtml(return_to)}">'
@@ -164,7 +154,6 @@ def renderPostButton(
 
 
 def renderOptions(choices: Iterable[tuple[str, str]], selected_value: str | None) -> str:
-    """Render one <option> per (value, label) pair, selecting the one whose value is selected_value."""
     return ''.join(
         f'<option value="{escapeHtml(value)}"{" selected" if value == selected_value else ""}>'
         f'{escapeHtml(label)}</option>'

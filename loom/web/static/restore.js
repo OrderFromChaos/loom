@@ -1,14 +1,7 @@
-// Keep the viewport where it was across form-post reloads (the PRG round trip).
-// On any form submit the scroll position is stashed; when the follow-up page load
-// lands on the same path, it is restored — overriding anchor jumps and the calendar's
-// default scroll, which only apply to fresh navigations.
+// restore.js replaces the initial scroll of calendar.js and the jump to a #fragment.
 //
-// An add line that was just used comes back open and focused, so several steps can be
-// typed in a row: each Enter adds one and leaves the cursor ready for the next.
-//
-// This is the last deferred script, so it also lifts the paint hold set in the page
-// head: by now tree.js has reapplied folds and calendar.js its initial scroll, and the
-// page first appears in its final state instead of visibly snapping into it.
+// The inline script in <head> adds the `restoring` class, and the body is hidden while the class is set. restore.js is
+// the last deferred script, so the `finally` block removes the class after tree.js and calendar.js have run.
 
 (function () {
   'use strict';
@@ -33,8 +26,8 @@
     sessionStorage.removeItem(KEY);
     if (!saved || saved.path !== here) return;
 
-    // reopen before scrolling: the line was open when the page was left, so the layout
-    // only matches the saved scroll position once it is open again
+    // the add line was open at the save, and the page is taller while the line is open. Reopen the line before the
+    // scroll
     const addLine = saved.addLine ? reopenAddLine(saved.addLine) : null;
     window.scrollTo(0, saved.y);
     if (saved.week !== null) {
@@ -42,7 +35,7 @@
       if (scroller) scroller.scrollTop = saved.week;
     }
     if (addLine) {
-      // a field inside the held (visibility: hidden) page cannot take focus
+      // an input under visibility: hidden can't take focus. Show the page before the focus() call
       document.documentElement.classList.remove('restoring');
       addLine.focus({ preventScroll: true });
     }
@@ -50,10 +43,8 @@
     document.documentElement.classList.remove('restoring');
   }
 
-  // An add line under a row is named by the checkbox that reveals it, whose id is unique
-  // even for a row shown twice (the Auto group's copy carries a prefix). Any other add
-  // line is named by where it posts and what its hidden fields say (which goal, which
-  // parent), which no other form on the page shares.
+  // The id of the `.add-state` checkbox of an auto group row has the prefix `auto-`. The two rows of a task in the auto
+  // group and in a goal tree differ in the key.
   function addLineKey(form) {
     const toggle = revealingToggle(form);
     if (toggle) return `toggle:${toggle.id}`;
@@ -70,7 +61,6 @@
     return panel.parentElement.querySelector(':scope > .add-state');
   }
 
-  // Open the named line and every fold around it; returns its title field to focus.
   function reopenAddLine(key) {
     const form = [...document.querySelectorAll('form.add-form')].find((candidate) => addLineKey(candidate) === key);
     if (!form) return null;

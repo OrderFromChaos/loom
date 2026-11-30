@@ -1,12 +1,6 @@
-"""Choose what to schedule and place it into free time.
+"""Choose the tasks to schedule, and place the tasks into free time.
 
-Placement is greedy and deterministic. Candidates sort by _computeSchedulingKey for the
-area's order, each fills the earliest free slot, and a long task splits into chunks
-between the configured minimum and maximum. A rerun on the same inputs writes a
-byte-identical plan.
-
-runPlan retires past blocks to plan_history.jsonl, computes a new plan for the future
-from `now`, and writes plan.json. The past is never re-planned.
+Placement is greedy and deterministic.
 """
 
 from __future__ import annotations
@@ -41,10 +35,9 @@ LOG = logging.getLogger('loom')
 
 
 def runPlan(area: Area, now: datetime) -> Plan:
-    """Retire past blocks, re-plan the future, persist and return the new plan.
-
+    """
     Raises:
-        StoreError: a data file of this area is unreadable or malformed.
+        StoreError: a data file of the area can't be read or parsed, or plan.json changed on disk during the run.
     """
     area_store = store.openStore(area)
     tasks = area_store.loadTasks()
@@ -57,7 +50,6 @@ def runPlan(area: Area, now: datetime) -> Plan:
     order = area_store.loadPreferences().order
     selection = selectCandidates(tasks, order)
     slots = timemap.computeFreeSlots(area, fixed, now, CONFIG.horizon_days)
-    # a task deferred past the horizon has nothing to place yet and nothing to report
     horizon_end = now + timedelta(days=CONFIG.horizon_days)
     in_reach = tuple(task for task in selection.candidates if task.not_before is None or task.not_before < horizon_end)
     ordered = placeInOrder(in_reach, tuple(slots), order=order, now=now)
@@ -78,10 +70,6 @@ def runPlan(area: Area, now: datetime) -> Plan:
 
 
 def selectCandidates(tasks: Mapping[TaskId, Task], order: TaskOrder) -> Selection:
-    """Split the auto-scheduled open tasks into placeable candidates and rejections.
-
-    Candidates sort by _computeSchedulingKey for `order`.
-    """
     blocked = graph.collectDependencyBlockedIds(tasks)
 
     candidates = []
@@ -100,25 +88,22 @@ def selectCandidates(tasks: Mapping[TaskId, Task], order: TaskOrder) -> Selectio
 
 
 def _computeSchedulingKey(task: Task, order: TaskOrder) -> _SchedulingKey:
-    """Compute the placement order key. The task with the smaller key is placed first, in the earlier free time.
-
-    Deadlined tasks sort first, soonest deadline first. Ties sort by priority, then age,
-    then id. Under SHORTEST, fewer estimated minutes sort first among ties, before
-    priority, and an unestimated task sorts last.
-    """
-    match order:
-        case TaskOrder.DEADLINE:
-            minutes = 0
-        case TaskOrder.SHORTEST:
-            minutes = task.estimate_minutes if task.estimate_minutes is not None else sys.maxsize
     return (
         task.deadline is None,
         task.deadline or date.max,
-        minutes,
+        _computeOrderMinutes(task, order),
         task.priority.computeSortRank(),
         task.created,
         task.id,
     )
+
+
+def _computeOrderMinutes(task: Task, order: TaskOrder) -> int:
+    match order:
+        case TaskOrder.DEADLINE:
+            return 0
+        case TaskOrder.SHORTEST:
+            return task.estimate_minutes if task.estimate_minutes is not None else sys.maxsize
 
 
 def placeInOrder(
@@ -128,18 +113,6 @@ def placeInOrder(
     order: TaskOrder,
     now: datetime,
 ) -> OrderedPlacement:
-    """Place the candidates in the area's order. Shortest-first goes through the ADHD buckets.
-
-    Shortest-first alone can starve a long task whose deadline is near. So each pass is
-    one placement of the buckets of sortIntoBuckets, in bucket order. A task left unplaced
-    with MISSES_DEADLINE joins the at-risk set, and the next pass puts it in the first
-    bucket. The passes stop when one adds no task to the set. The set only grows, so the
-    loop ends within one pass per candidate. A task unplaced even from the first bucket,
-    because its deadline is already past, stays at risk.
-
-    Raises:
-        Nothing: a task that did not fit is in the returned placement's unplaced list.
-    """
     match order:
         case TaskOrder.DEADLINE:
             return OrderedPlacement(placement=placeTasks(candidates, slots), at_risk=frozenset())
@@ -148,12 +121,6 @@ def placeInOrder(
 
 
 def placeTasks(candidates: Iterable[Task], slots: Iterable[Slot]) -> Placement:
-    """Place each candidate into the earliest free time, in the given order.
-
-    A task that cannot be fully placed takes no time and goes to unplaced: a deadlined
-    task as MISSES_DEADLINE, the rest as NO_ROOM. A deadline scheduled by half would
-    look handled.
-    """
     free = tuple(sorted(slots, key=lambda slot: slot.start))
 
     placed: list[PlanBlock] = []
@@ -172,12 +139,6 @@ def placeTasks(candidates: Iterable[Task], slots: Iterable[Slot]) -> Placement:
 
 
 def _fitTask(task: Task, free: Sequence[Slot]) -> _Fit:
-    """Fit one task, returning its blocks and the free time left, or no blocks and `free` untouched.
-
-    A chunk shorter than min_chunk_minutes is refused unless it is the last chunk of the
-    task. Time before the task's not_before stays free for other tasks: a slot across it
-    is split, and only the part from not_before on is used.
-    """
     remaining = task.estimate_minutes
     if remaining is None:
         return _Fit(blocks=None, free_after=tuple(free))
@@ -213,7 +174,7 @@ def _fitTask(task: Task, free: Sequence[Slot]) -> _Fit:
             leftover.append(Slot(start=chunk_end, end=slot.end))
         working[index : index + 1] = leftover
         if slot.start < start:
-            index += 1  # the piece before not_before stays free for other tasks
+            index += 1
 
     if remaining > 0:
         return _Fit(blocks=None, free_after=tuple(free))
@@ -231,6 +192,9 @@ def _computeDeadlineCutoff(deadline: date) -> datetime:
 
 
 def _placeByBuckets(candidates: tuple[Task, ...], slots: tuple[Slot, ...], now: datetime) -> OrderedPlacement:
+    """When tasks are placed shortest first, a long task with a near deadline can be left unplaced. The set grows after
+    each pass that doesn't return, so the loop ends after len(candidates) + 1 passes at most.
+    """
     at_risk: frozenset[TaskId] = frozenset()
     while True:
         queue = sortIntoBuckets(candidates, at_risk, now).listPlacementQueue()
@@ -242,12 +206,7 @@ def _placeByBuckets(candidates: tuple[Task, ...], slots: tuple[Slot, ...], now: 
 
 
 def sortIntoBuckets(tasks: Iterable[Task], at_risk: frozenset[TaskId], now: datetime) -> TasksByBucket:
-    """Sort tasks into the four shortest-first buckets.
-
-    A task goes to the first bucket that matches, in this order: unestimated, deadline at
-    risk, not yet doable, quickest. At risk comes before not yet doable, because the
-    deadline of a deferred task can still be missed.
-    """
+    """at_risk is tested before not_yet, because a deadline can be missed for a task with a not_before too."""
     risky, quickest, not_yet, unestimated = [], [], [], []
     for task in tasks:
         if task.estimate_minutes is None:
@@ -270,11 +229,11 @@ def sortIntoBuckets(tasks: Iterable[Task], at_risk: frozenset[TaskId], now: date
 ### vocabulary #########################################################################
 
 
-# dataclasses do not compare with <. The sort key stays a tuple
+# sorted() compares keys with <, and < raises TypeError on a dataclass without order=True. Keep the key a tuple
 _SchedulingKey = tuple[bool, date, int, int, datetime, TaskId]
 
 
 @dataclass(frozen=True)
 class _Fit:
-    blocks: tuple[PlanBlock, ...] | None  # None: the task did not fit and consumed nothing
+    blocks: tuple[PlanBlock, ...] | None  # None when the task doesn't fit
     free_after: tuple[Slot, ...]

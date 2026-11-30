@@ -1,8 +1,6 @@
-"""loom.toml as it is on disk now: fresh reads and in-place edits for the settings page.
+"""Read loom.toml from disk on each call, and edit loom.toml in place.
 
-CONFIG parses once at import, so a saved change takes effect on the next start. The area
-order is the exception: readAreaOrder reads the file on every call, so the next page has
-the new order. tomlkit round-trips the comments and formatting of the rest of the file.
+tomlkit writes the comments and the formatting of the unchanged parts of the file back as they were.
 """
 
 from __future__ import annotations
@@ -15,7 +13,7 @@ from datetime import date
 import tomlkit
 from tomlkit.items import Comment, Item, Key, Table, Whitespace
 
-from loom import config
+from loom import config, values
 from loom.vocabulary import Area, ConfigError
 
 
@@ -23,12 +21,9 @@ _DEFAULT_AREA_WINDOWS = ('Mon-Sun 09:00-21:00',)
 
 
 def saveAreaFinished(area: Area, finished: date | None) -> None:
-    """Mark an area finished on `finished`, or reopen it with None.
-
-    Only the [areas.<name>] table changes. The area's data folder is left as it is.
-
+    """
     Raises:
-        ConfigError: the area is not in loom.toml, or finishing it would leave no area open.
+        ConfigError: the area isn't in loom.toml, or the area is the last open area.
     """
     document = _readConfigDocument()
     tables = document['areas']
@@ -46,29 +41,29 @@ def saveAreaFinished(area: Area, finished: date | None) -> None:
 
 
 def readAreaOrder() -> dict[Area, int]:
-    """Read the switcher position of each area from loom.toml. An area with no order is absent.
+    """Read the switcher position of each area from loom.toml.
 
     Raises:
-        ConfigError: the file is missing, not TOML, or an order is not a positive integer.
+        ConfigError: the file doesn't exist or isn't TOML, a table is missing, or an order isn't a positive integer.
     """
-    tables = config.readSubtable(config.readConfigTable(config.CONFIG_PATH), 'areas', 'top level')
+    raw = config.readConfigTable(config.CONFIG_PATH)
     order: dict[Area, int] = {}
-    for area_name in tables:
-        area_table = config.readSubtable(tables, area_name, 'areas')
-        if 'order' in area_table:
-            order[Area(area_name)] = config.readTablePositiveInt(area_table, 'order', f'areas.{area_name}')
+    try:
+        tables = values.enforceTable(raw.get('areas'), '[areas]')
+        for area_name, area_value in tables.items():
+            area_table = values.enforceTable(area_value, f'[areas.{area_name}]')
+            if 'order' in area_table:
+                order[Area(area_name)] = values.enforcePositiveInt(area_table['order'], f'[areas.{area_name}] order')
+    except ValueError as exc:
+        raise ConfigError(f'loom.toml: {exc}') from exc
 
     return order
 
 
 def saveAreaOrder(areas: Sequence[Area]) -> None:
-    """Number the switcher's areas 1, 2, 3... in the given order.
-
-    A hidden area loses its number. A finished area's number stays, so a reopened area
-    returns to its old place.
-
+    """
     Raises:
-        ConfigError: an area is not in loom.toml, is hidden, or appears twice. Nothing is written.
+        ConfigError: an area isn't in loom.toml, is hidden, or appears twice.
     """
     if len(set(areas)) != len(areas):
         raise ConfigError('an area appears twice in the new order')
@@ -90,11 +85,9 @@ def saveAreaOrder(areas: Sequence[Area]) -> None:
 
 
 def saveNewArea(area_name: str, raw_color: str) -> None:
-    """Append a new [areas.<name>] table to loom.toml.
-
+    """
     Raises:
-        ConfigError: the name is malformed, reserved, or taken, or the color is not
-            "#rrggbb".
+        ConfigError: the name is malformed, reserved, or taken, or the color isn't "#rrggbb".
     """
     config.checkAreaName(area_name)
     color = config.parseColor(raw_color, f'areas.{area_name}')
@@ -103,7 +96,6 @@ def saveNewArea(area_name: str, raw_color: str) -> None:
     if area_name in document['areas']:
         raise ConfigError(f'the area {area_name!r} already exists')
 
-    # the comments above the next section move to the end of the new table
     trailing = _popTrailingTrivia(document['areas'][list(document['areas'])[-1]])
     area_table = tomlkit.table()
     area_table['windows'] = list(_DEFAULT_AREA_WINDOWS)
@@ -114,42 +106,37 @@ def saveNewArea(area_name: str, raw_color: str) -> None:
 
 
 def readAreaWindowLines(area: Area) -> tuple[str, ...]:
-    """Read this area's window strings from loom.toml, hand edits included.
-
+    """
     Raises:
-        ConfigError: the file is missing, not TOML, or the windows list is malformed.
+        ConfigError: the file doesn't exist or isn't TOML, a table is missing, or the windows list is malformed.
     """
     raw = config.readConfigTable(config.CONFIG_PATH)
-    areas = config.readSubtable(raw, 'areas', 'top level')
-    area_table = config.readSubtable(areas, area, 'areas')
-    raw_windows = area_table.get('windows')
-    if not isinstance(raw_windows, list) or not all(isinstance(entry, str) for entry in raw_windows):
-        raise ConfigError(f'loom.toml [areas.{area}]: "windows" must be a list of strings')
-
-    return tuple(raw_windows)
+    try:
+        areas = values.enforceTable(raw.get('areas'), '[areas]')
+        area_table = values.enforceTable(areas.get(area), f'[areas.{area}]')
+        return values.enforceStringList(area_table.get('windows'), f'[areas.{area}] windows')
+    except ValueError as exc:
+        raise ConfigError(f'loom.toml: {exc}') from exc
 
 
 def saveAreaWindows(area: Area, window_lines: Sequence[str]) -> None:
-    """Validate the lines, then rewrite this area's windows in loom.toml.
-
+    """
     Raises:
-        ConfigError: a line does not parse, or the file cannot be read.
+        ConfigError: the list is empty, or a line doesn't parse.
     """
     if not window_lines:
         raise ConfigError('at least one window is required')
     for line in window_lines:
         config.parseWindow(line, f'areas.{area}')
-
     document = _readConfigDocument()
     document['areas'][area]['windows'] = list(window_lines)
     _writeConfigDocument(document)
 
 
 def saveAreaColor(area: Area, raw_color: str) -> None:
-    """Rewrite this area's calendar color in loom.toml.
-
+    """
     Raises:
-        ConfigError: the color is not "#rrggbb", or the file cannot be read.
+        ConfigError: the color isn't "#rrggbb".
     """
     color = config.parseColor(raw_color, f'areas.{area}')
     document = _readConfigDocument()
@@ -157,21 +144,11 @@ def saveAreaColor(area: Area, raw_color: str) -> None:
     _writeConfigDocument(document)
 
 
-def readPaletteEntries() -> tuple[tuple[str, str], ...]:
-    """Read the [palette] entries from loom.toml as (name, hex) pairs.
-
-    Raises:
-        ConfigError: the file is missing, not TOML, or an entry is malformed.
-    """
-    return _readStringTable('palette')
-
-
 def savePalette(entries: Sequence[tuple[str, str]]) -> None:
-    """Rewrite [palette] in loom.toml.
-
+    """
     Raises:
-        ConfigError: a name is empty or repeated, a color is not "#rrggbb", or the
-            change would orphan a [categories] rule pointing at a removed name.
+        ConfigError: a name is empty or repeated, a color isn't "#rrggbb", [categories] is malformed, or the category of
+            a [categories] rule isn't a name in `entries`.
     """
     seen = set()
     for name, raw_color in entries:
@@ -190,20 +167,14 @@ def savePalette(entries: Sequence[tuple[str, str]]) -> None:
 
 
 def readCategoryRuleEntries() -> tuple[tuple[str, str], ...]:
-    """Read the [categories] entries from loom.toml as (pattern, category) pairs.
-
-    Raises:
-        ConfigError: the file is missing, not TOML, or an entry is malformed.
-    """
     return _readStringTable('categories')
 
 
 def saveCategoryRules(entries: Sequence[tuple[str, str]]) -> None:
-    """Rewrite [categories] in loom.toml.
-
+    """
     Raises:
-        ConfigError: a pattern is empty, repeated, or does not compile, or a category
-            is not a palette name.
+        ConfigError: a pattern is empty, repeated, or doesn't compile, a category isn't a palette name, or [palette] is
+            malformed.
     """
     palette_names = {name for name, _ in readPaletteEntries()}
     seen = set()
@@ -223,29 +194,30 @@ def saveCategoryRules(entries: Sequence[tuple[str, str]]) -> None:
     _writeStringTable('categories', entries)
 
 
+def readPaletteEntries() -> tuple[tuple[str, str], ...]:
+    return _readStringTable('palette')
+
+
 def _readConfigDocument() -> tomlkit.TOMLDocument:
     return tomlkit.parse(config.CONFIG_PATH.read_text(encoding='utf-8'))
 
 
 def _setKeepingTrivia(table: Table, key: str, value: object) -> None:
-    """Set a key in a table, and keep the comment above the next section attached to that section."""
     trailing = _popTrailingTrivia(table)
     table[key] = value
     table.value.body.extend(trailing)
 
 
 def _popTrailingTrivia(table: Table) -> list[tuple[Key | None, Item]]:
-    """Detach the blank lines and comments after a table's last key, in file order.
+    """Remove the blank lines and comments after the last key of a table.
 
-    Those comments are about the NEXT section of the file. A key added to the table, or a
-    table appended after it, would land below them and split them from that section. The
-    caller re-attaches them after its addition.
+    tomlkit puts those lines in the body of the table, but the comments are about the next section of the file. A key
+    added to the table, or a table appended after the table, would land below the comments.
     """
     trailing: list[tuple[Key | None, Item]] = []
     body = table.value.body
     while body and body[-1][0] is None and isinstance(body[-1][1], (Comment, Whitespace)):
         trailing.insert(0, body.pop())
-
     return trailing
 
 
@@ -260,17 +232,17 @@ def _writeConfigDocument(document: tomlkit.TOMLDocument) -> None:
 
 
 def _readStringTable(table_name: str) -> tuple[tuple[str, str], ...]:
-    table = config.readConfigTable(config.CONFIG_PATH).get(table_name, {})
-    if not isinstance(table, dict) or not all(isinstance(value, str) for value in table.values()):
-        raise ConfigError(f'loom.toml [{table_name}]: must be a table of string values')
-
-    return tuple((key, value) for key, value in table.items())
+    raw = config.readConfigTable(config.CONFIG_PATH)
+    try:
+        return tuple(values.enforceStringTable(raw.get(table_name, {}), f'[{table_name}]').items())
+    except ValueError as exc:
+        raise ConfigError(f'loom.toml: {exc}') from exc
 
 
 def _writeStringTable(table_name: str, entries: Sequence[tuple[str, str]]) -> None:
     document = _readConfigDocument()
     if table_name in document:
-        # tomlkit attaches comments to the table object. Edit the table in place to keep them
+        # tomlkit stores the comments of a table in the table object. Edit the table in place to keep the comments
         table = document[table_name]
         for key in list(table):
             if key not in dict(entries):
