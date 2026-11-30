@@ -19,8 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qsl, urlsplit
 
 from loom import config
-from loom.config import CONFIG
-from loom.vocabulary import Area, ConfigError, StoreConflictError, StoreError
+from loom.vocabulary import Area, ConfigError, InvalidSettingError, StoreConflictError, StoreError
 from loom.web import (
     event_routes,
     goal_routes,
@@ -90,20 +89,19 @@ def _dispatch(handler: _Handler, method: HTTPMethod) -> None:
         matched = pattern.match(split.path)
         if route_method is not method or matched is None:
             continue
+        if 'area' in matched.groupdict() and matched['area'] not in config.CONFIG.areas:
+            continue
         request = Request(match=matched, query=query, form=form, home_area=_HOME_AREA)
         with _REQUEST_LOCK:
             try:
                 response = route_handler(request)
             except FormError as exc:
                 response = responses.buildErrorPage(HTTPStatus.BAD_REQUEST, 'That form did not parse', str(exc))
+            except InvalidSettingError as exc:
+                response = responses.buildErrorPage(HTTPStatus.BAD_REQUEST, 'That setting was rejected', str(exc))
             except ConfigError as exc:
-                # when the request is a POST, a ConfigError is usually a form value that `live_config` rejects. Answer
-                # with a form error
-                if method is HTTPMethod.POST:
-                    response = responses.buildErrorPage(HTTPStatus.BAD_REQUEST, 'That form did not parse', str(exc))
-                else:
-                    heading = 'loom.toml did not parse'
-                    response = responses.buildErrorPage(HTTPStatus.INTERNAL_SERVER_ERROR, heading, str(exc))
+                heading = 'loom.toml did not parse'
+                response = responses.buildErrorPage(HTTPStatus.INTERNAL_SERVER_ERROR, heading, str(exc))
             except StoreConflictError as exc:
                 message = f'{exc}. Go back, refresh, and retry.'
                 response = responses.buildErrorPage(HTTPStatus.CONFLICT, 'The file changed under us', message)
@@ -135,7 +133,7 @@ def _send(handler: _Handler, response: Response) -> None:
     handler.wfile.write(payload)
 
 
-_AREA = f'(?P<area>{"|".join(CONFIG.areas)})'
+_AREA = '(?P<area>[a-z][a-z0-9-]*)'
 _ID = '(?P<id>[a-z0-9_]+)'
 _ROUTES: tuple[_Route, ...] = (
     (HTTPMethod.GET, re.compile(r'^/$'), view_routes.handleHome),

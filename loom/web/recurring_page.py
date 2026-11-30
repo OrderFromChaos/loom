@@ -8,8 +8,8 @@ from datetime import UTC, date, datetime
 
 from loom import config, graph, recurring
 from loom.vocabulary import (
-    DAY_NAMES,
     MONTH_NAMES,
+    WEEKDAYS,
     Area,
     Cadence,
     Goal,
@@ -24,6 +24,7 @@ from loom.vocabulary import (
     StepIndex,
     Task,
     TaskId,
+    Weekday,
     WeekdayCadence,
     YearlyCadence,
 )
@@ -139,31 +140,24 @@ def _renderNextDueForm(context: _RecurringContext, template: RecurringTask, due:
 
 
 def _renderStepTree(context: _RecurringContext, template: RecurringTask, children: StepIndex) -> str:
-    """The walk uses an explicit stack, so a step tree deeper than the Python recursion limit still renders."""
-    parts: list[str] = []
-    stack: list[RecurringStep | str] = list(reversed(children.get(None, ())))
-    seen: set[StepId] = set()
-    while stack:
-        item = stack.pop()
-        if isinstance(item, str):
-            parts.append(item)
-            continue
-        if item.id in seen:
-            continue
-        seen.add(item.id)
-        parts.append(
-            f'<details class="task step" data-task="step-{item.id}" open>'
-            f'<summary>{_renderStepRow(item, has_children=bool(children.get(item.id)))}</summary>'
-            f'<input type="checkbox" id="step-edit-{item.id}" class="panel-state edit-state">'
-            f'<input type="checkbox" id="step-add-{item.id}" class="panel-state add-state">'
-            f'{_renderStepEditPanel(context, item)}<div class="children">',
-        )
-        stack.append(
-            f'</div><div class="panel child-adder">{_renderStepAddForm(context, template, item.id)}</div></details>',
-        )
-        stack.extend(reversed(children.get(item.id, ())))
+    return ''.join(_renderStep(context, template, step, children) for step in children.get(None, ()))
 
-    return ''.join(parts)
+
+def _renderStep(
+    context: _RecurringContext,
+    template: RecurringTask,
+    step: RecurringStep,
+    children: StepIndex,
+) -> str:
+    subtree = ''.join(_renderStep(context, template, child, children) for child in children.get(step.id, ()))
+    return (
+        f'<details class="task step" data-task="step-{step.id}" open>'
+        f'<summary>{_renderStepRow(step, has_children=bool(children.get(step.id)))}</summary>'
+        f'<input type="checkbox" id="step-edit-{step.id}" class="panel-state edit-state">'
+        f'<input type="checkbox" id="step-add-{step.id}" class="panel-state add-state">'
+        f'{_renderStepEditPanel(context, step)}<div class="children">{subtree}</div>'
+        f'<div class="panel child-adder">{_renderStepAddForm(context, template, step.id)}</div></details>'
+    )
 
 
 def _renderStepRow(step: RecurringStep, *, has_children: bool) -> str:
@@ -322,18 +316,18 @@ def _formatOrdinal(number: int) -> str:
     return f'{number}{({1: "st", 2: "nd", 3: "rd"}).get(number % 10, "th")}'
 
 
-def _renderDayCheckboxes(selected: frozenset[int]) -> str:
+def _renderDayCheckboxes(selected: frozenset[Weekday]) -> str:
     return ''.join(
-        f'<label class="check"><input type="checkbox" name="day_{name.lower()}"'
-        f'{" checked" if index in selected else ""}> {name}</label>'
-        for index, name in enumerate(DAY_NAMES)
+        f'<label class="check"><input type="checkbox" name="day_{day.value.lower()}"'
+        f'{" checked" if day in selected else ""}> {day.value}</label>'
+        for day in WEEKDAYS
     )
 
 
-def _formatDays(days: frozenset[int]) -> str:
-    if len(days) == len(DAY_NAMES):
+def _formatDays(days: frozenset[Weekday]) -> str:
+    if len(days) == len(WEEKDAYS):
         return 'every day'
-    return ', '.join(DAY_NAMES[number] for number in sorted(days))
+    return ', '.join(day.value for day in WEEKDAYS if day in days)
 
 
 def _renderGoalSelect(goals: Mapping[GoalId, Goal], selected: GoalId | None) -> str:
@@ -347,7 +341,7 @@ def _renderGoalSelect(goals: Mapping[GoalId, Goal], selected: GoalId | None) -> 
 
 @dataclass(frozen=True)
 class _CadenceFields:
-    days: frozenset[int]
+    days: frozenset[Weekday]
     every_days: str
     day_of_month: str
     year_month: str

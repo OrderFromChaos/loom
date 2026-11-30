@@ -1,6 +1,6 @@
 """Tests for `Store`.
 
-Run from the project root. `loom.config` reads ./loom.toml on import:
+Run from the project root:
 
     $ uv run pytest tests/test_store.py
 """
@@ -17,8 +17,9 @@ from hypothesis import strategies as st
 
 from loom.store import Store
 from loom.vocabulary import (
+    AckEvent,
+    DidEvent,
     EventId,
-    EventKind,
     EventSource,
     Goal,
     GoalId,
@@ -63,19 +64,18 @@ def _buildTaskIdStrategy() -> st.SearchStrategy[TaskId]:
     return st.from_regex(r't_[a-z2-7]{8}', fullmatch=True).map(TaskId)
 
 
-def _buildDidEventStrategy() -> st.SearchStrategy[LoggedEvent]:
+def _buildDidEventStrategy() -> st.SearchStrategy[DidEvent]:
     def build(
         event_id: EventId,
-        at: datetime,
+        written_at: datetime,
         start: datetime,
         minutes: int,
         note: str,
         task: TaskId | None,
-    ) -> LoggedEvent:
-        return LoggedEvent(
+    ) -> DidEvent:
+        return DidEvent(
             id=event_id,
-            kind=EventKind.DID,
-            at=at,
+            written_at=written_at,
             start=start,
             end=start + timedelta(minutes=minutes),
             note=note,
@@ -86,7 +86,7 @@ def _buildDidEventStrategy() -> st.SearchStrategy[LoggedEvent]:
     return st.builds(
         build,
         event_id=st.from_regex(r'e_[a-z2-7]{8}', fullmatch=True).map(EventId),
-        at=_buildTimestampStrategy(),
+        written_at=_buildTimestampStrategy(),
         start=_buildTimestampStrategy(),
         minutes=st.integers(min_value=1, max_value=600),
         note=st.text(max_size=40),
@@ -129,15 +129,10 @@ def testEventsSurviveAppendsAndAReload(events: list[LoggedEvent]) -> None:
 
 
 def testAckEventSurvivesARoundTrip(tmp_path: Path) -> None:
-    ack = LoggedEvent(
+    ack = AckEvent(
         id=EventId('e_abcdefgh'),
-        kind=EventKind.ACK,
-        at=datetime(2026, 9, 15, 8, 30, tzinfo=UTC),
-        start=None,
-        end=None,
-        note='',
+        written_at=datetime(2026, 9, 15, 8, 30, tzinfo=UTC),
         task=TaskId('t_abcdefgh'),
-        source=EventSource.MANUAL,
     )
     Store(tmp_path).appendEvent(ack)
     assert Store(tmp_path).loadEvents() == (ack,)
@@ -158,7 +153,7 @@ def testMalformedEventLineIsSkippedNotFatal(tmp_path: Path) -> None:
     (tmp_path / 'events.jsonl').write_text(good + '\nnot json at all\n', encoding='utf-8')
     events = Store(tmp_path).loadEvents()
     assert len(events) == 1
-    assert events[0].kind is EventKind.ACK
+    assert isinstance(events[0], AckEvent)
 
 
 def testMalformedTasksFileRaisesStoreError(tmp_path: Path) -> None:

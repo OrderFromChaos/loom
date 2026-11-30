@@ -17,20 +17,33 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from loom import values
 from loom.vocabulary import (
-    DAY_NAMES,
+    WEEKDAYS,
     Area,
     AreaConfig,
+    Category,
     CategoryRule,
     Color,
     Config,
     ConfigError,
     SchedulerConfig,
     WebConfig,
+    Weekday,
     WeeklyWindow,
 )
 
 
 CONFIG_PATH = Path('loom.toml')
+
+CONFIG: Config
+
+
+def loadConfig(config_path: Path) -> None:
+    """
+    Raises:
+        ConfigError: the file doesn't exist or isn't TOML, or an entry is malformed.
+    """
+    global CONFIG
+    CONFIG = parseConfig(config_path)
 
 
 def parseConfig(config_path: Path) -> Config:
@@ -65,14 +78,16 @@ def readConfigTable(config_path: Path) -> dict[str, object]:
         raise ConfigError(f'{config_path}: {exc}') from exc
 
 
-def _parsePalette(table: object) -> dict[str, Color]:
-    return {key: parseColor(value, 'palette') for key, value in values.enforceTable(table, '[palette]').items()}
+def _parsePalette(table: object) -> dict[Category, Color]:
+    return {
+        Category(key): parseColor(value, 'palette') for key, value in values.enforceTable(table, '[palette]').items()
+    }
 
 
 def parseColor(raw_color: object, section: str) -> Color:
     HEX_COLOR = re.compile(r'^#[0-9a-fA-F]{6}$')
     if not isinstance(raw_color, str) or not HEX_COLOR.match(raw_color):
-        raise ConfigError(f'loom.toml [{section}]: color must be "#rrggbb", got {raw_color!r}')
+        raise ValueError(f'[{section}] color must be "#rrggbb", got {raw_color!r}')
     return Color(raw_color)
 
 
@@ -80,7 +95,7 @@ def _parseTimezone(timezone_name: str) -> ZoneInfo:
     try:
         return ZoneInfo(timezone_name)
     except ZoneInfoNotFoundError as exc:
-        raise ConfigError(f'loom.toml: unknown timezone {timezone_name!r}') from exc
+        raise ValueError(f'unknown timezone {timezone_name!r}') from exc
 
 
 def _parseScheduler(table: Mapping[str, object]) -> SchedulerConfig:
@@ -93,7 +108,7 @@ def _parseScheduler(table: Mapping[str, object]) -> SchedulerConfig:
         ),
     )
     if parsed.min_chunk_minutes > parsed.max_chunk_minutes:
-        raise ConfigError('loom.toml [scheduler]: min_chunk_minutes exceeds max_chunk_minutes')
+        raise ValueError('[scheduler] min_chunk_minutes exceeds max_chunk_minutes')
 
     return parsed
 
@@ -106,7 +121,7 @@ def _parseWeb(table: Mapping[str, object]) -> WebConfig:
         scroll_start=_parseClock(values.enforceString(table.get('scroll_start'), '[web] scroll_start'), 'web'),
     )
     if not parsed.computeGridStartMinute() <= parsed.computeScrollMinute() < parsed.computeGridEndMinute():
-        raise ConfigError('loom.toml [web]: scroll_start must fall inside the day span')
+        raise ValueError('[web] scroll_start must fall inside the day span')
 
     return parsed
 
@@ -115,12 +130,12 @@ def _parseClock(clock_text: str, section: str) -> time:
     try:
         return time.fromisoformat(clock_text)
     except ValueError as exc:
-        raise ConfigError(f'loom.toml [{section}]: {clock_text!r} is not a HH:MM time') from exc
+        raise ValueError(f'[{section}] {clock_text!r} is not a HH:MM time') from exc
 
 
 def _parseAreas(table: Mapping[str, object]) -> dict[Area, AreaConfig]:
     if not table:
-        raise ConfigError('loom.toml [areas]: at least one [areas.<name>] table is required')
+        raise ValueError('[areas] at least one [areas.<name>] table is required')
 
     areas: dict[Area, AreaConfig] = {}
     for area_name in table:
@@ -129,14 +144,14 @@ def _parseAreas(table: Mapping[str, object]) -> dict[Area, AreaConfig]:
         area_table = values.enforceTable(table[area_name], f'[{section}]')
         window_lines = values.enforceStringList(area_table.get('windows'), f'[{section}] windows')
         if not window_lines:
-            raise ConfigError(f'loom.toml [{section}]: "windows" must be a non-empty list')
+            raise ValueError(f'[{section}] "windows" must be a non-empty list')
 
         windows = [parseWindow(line, section) for line in window_lines]
 
         finished = area_table.get('finished')
         # datetime is a subclass of date. Reject a datetime too
         if finished is not None and (not isinstance(finished, date) or isinstance(finished, datetime)):
-            raise ConfigError(f'loom.toml [{section}]: "finished" must be a bare date, like 2026-10-16')
+            raise ValueError(f'[{section}] "finished" must be a bare date, like 2026-10-16')
 
         hidden = values.enforceBool(area_table.get('hidden', False), f'[{section}] hidden')
         if 'order' in area_table:
@@ -151,7 +166,7 @@ def _parseAreas(table: Mapping[str, object]) -> dict[Area, AreaConfig]:
         )
 
     if all(settings.finished is not None for settings in areas.values()):
-        raise ConfigError('loom.toml [areas]: every area is finished. At least one must stay open')
+        raise ValueError('[areas] every area is finished. At least one must stay open')
 
     return areas
 
@@ -161,15 +176,15 @@ def checkAreaName(area_name: str) -> None:
     AREA_NAME = re.compile(r'^[a-z][a-z0-9-]*$')
     RESERVED_AREA_NAMES = frozenset({'static'})
     if not AREA_NAME.match(area_name):
-        raise ConfigError(f'area name {area_name!r} must be a lowercase slug, like "zed" or "side-project"')
+        raise ValueError(f'area name {area_name!r} must be a lowercase slug, like "zed" or "side-project"')
     if area_name in RESERVED_AREA_NAMES:
-        raise ConfigError(f'area name {area_name!r} is reserved')
+        raise ValueError(f'area name {area_name!r} is reserved')
 
 
 def parseWindow(window_text: str, section: str) -> WeeklyWindow:
     parts = window_text.split(' ')
     if len(parts) != 2 or parts[1].count('-') != 1:
-        raise ConfigError(f'loom.toml [{section}]: window {window_text!r} is not "Days HH:MM-HH:MM"')
+        raise ValueError(f'[{section}] window {window_text!r} is not "Days HH:MM-HH:MM"')
 
     start_text, end_text = parts[1].split('-')
     window = WeeklyWindow(
@@ -178,34 +193,37 @@ def parseWindow(window_text: str, section: str) -> WeeklyWindow:
         end=_parseClock(end_text, section),
     )
     if window.start >= window.end:
-        raise ConfigError(f'loom.toml [{section}]: window {window_text!r} ends before it starts')
+        raise ValueError(f'[{section}] window {window_text!r} ends before it starts')
 
     return window
 
 
-def _parseDays(days_text: str, section: str) -> frozenset[int]:
-    names = days_text.split('-')
-    if not all(name in DAY_NAMES for name in names):
-        raise ConfigError(f'loom.toml [{section}]: unknown day in {days_text!r} (use {", ".join(DAY_NAMES)})')
-    if len(names) == 1:
-        return frozenset({DAY_NAMES.index(names[0])})
-    if len(names) != 2 or DAY_NAMES.index(names[0]) > DAY_NAMES.index(names[1]):
-        raise ConfigError(f'loom.toml [{section}]: day range {days_text!r} must run forward, like "Mon-Fri"')
-    return frozenset(range(DAY_NAMES.index(names[0]), DAY_NAMES.index(names[1]) + 1))
+def _parseDays(days_text: str, section: str) -> frozenset[Weekday]:
+    try:
+        ends = [Weekday(name) for name in days_text.split('-')]
+    except ValueError as exc:
+        raise ValueError(
+            f'[{section}] unknown day in {days_text!r} (use {", ".join(day.value for day in WEEKDAYS)})',
+        ) from exc
+    if len(ends) == 1:
+        return frozenset(ends)
+    if len(ends) != 2 or WEEKDAYS.index(ends[0]) > WEEKDAYS.index(ends[1]):
+        raise ValueError(f'[{section}] day range {days_text!r} must run forward, like "Mon-Fri"')
+    return frozenset(WEEKDAYS[WEEKDAYS.index(ends[0]) : WEEKDAYS.index(ends[1]) + 1])
 
 
-def _parseCategories(table: object, palette: Mapping[str, Color]) -> tuple[CategoryRule, ...]:
+def _parseCategories(table: object, palette: Mapping[Category, Color]) -> tuple[CategoryRule, ...]:
     rules = []
     for pattern_text, category in values.enforceStringTable(table, '[categories]').items():
         if category not in palette:
-            raise ConfigError(
-                f'loom.toml [categories]: {pattern_text!r} points at {category!r}, which is not a palette category',
+            raise ValueError(
+                f'[categories] {pattern_text!r} points at {category!r}, which is not a palette category',
             )
         try:
             pattern = re.compile(pattern_text, re.IGNORECASE)
         except re.error as exc:
-            raise ConfigError(f'loom.toml [categories]: {pattern_text!r} is not a valid regex: {exc}') from exc
-        rules.append(CategoryRule(pattern=pattern, category=category))
+            raise ValueError(f'[categories] {pattern_text!r} is not a valid regex: {exc}') from exc
+        rules.append(CategoryRule(pattern=pattern, category=Category(category)))
 
     return tuple(rules)
 
@@ -216,6 +234,3 @@ def listOpenAreas() -> tuple[Area, ...]:
 
 def computeLocalDate(moment: datetime) -> date:
     return moment.astimezone(CONFIG.timezone).date()
-
-
-CONFIG = parseConfig(CONFIG_PATH)

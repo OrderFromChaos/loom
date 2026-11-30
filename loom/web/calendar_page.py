@@ -10,29 +10,25 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
 from loom import coloring, config, triage
-from loom.config import CONFIG
 from loom.vocabulary import (
-    DAY_NAMES,
     MINUTES_PER_DAY,
     MINUTES_PER_HOUR,
+    WEEKDAYS,
     Area,
     Color,
-    EventKind,
+    DidEvent,
     FixedEvent,
     LoggedEvent,
     Plan,
     Reason,
     Task,
     TaskId,
+    Weekday,
 )
 from loom.web import block_geometry, page_shell
 from loom.web.web_vocabulary import BlockBox, View
 
 
-_PLANNED_LANE = (2.0, 62.0)  # a lane is a (left edge, right edge) pair in percent of the day column
-# the lanes overlap in the middle, so a plan block and a logged event of the same time can be compared
-_ACTUAL_LANE = (50.0, 98.0)
-_FULL_LANE = (2.0, 98.0)
 _HOUR_REM = 3.2
 
 
@@ -54,12 +50,12 @@ def renderCalendarPage(
         now=now,
         stale=triage.collectOverdueTaskIds(tasks, now),
     )
-    days = [week_monday + timedelta(days=offset) for offset in range(len(DAY_NAMES))]
+    days = [week_monday + timedelta(days=offset) for offset in range(len(WEEKDAYS))]
     planned = (*_buildPlannedItems(context, plan), *_buildFixedItems(context, fixed))
     actual = _buildActualItems(context, events)
 
     columns = '\n'.join(_renderDay(context, day, planned, actual) for day in days)
-    grid_start, grid_end = CONFIG.web.computeGridStartMinute(), CONFIG.web.computeGridEndMinute()
+    grid_start, grid_end = config.CONFIG.web.computeGridStartMinute(), config.CONFIG.web.computeGridEndMinute()
     day_rem = (grid_end - grid_start) / MINUTES_PER_HOUR * _HOUR_REM
     body = (
         f'{_renderWeekNav(context, week_monday)}'
@@ -67,7 +63,7 @@ def renderCalendarPage(
         f'{_renderStaleBanner(context)}'
         f'<div class="week-scroll"><div class="week" style="--day-rem:{day_rem:.1f}rem" '
         f'data-day-start="{grid_start}" data-day-end="{grid_end}" '
-        f'data-scroll-start="{CONFIG.web.computeScrollMinute()}">\n'
+        f'data-scroll-start="{config.CONFIG.web.computeScrollMinute()}">\n'
         f'{_renderGutter()}\n{columns}\n</div></div>'
         f'{_renderLogPanel(context, edit_event)}'
     )
@@ -79,8 +75,8 @@ def _buildPlannedItems(context: _CalendarContext, plan: Plan | None) -> tuple[_C
     items = []
     for block in plan.blocks if plan is not None else ():
         title = page_shell.findTaskTitle(block.task, context.tasks)
-        if block.chunks > 1:
-            title = f'{title} ({block.chunk}/{block.chunks})'
+        if block.chunk_count > 1:
+            title = f'{title} ({block.chunk_number}/{block.chunk_count})'
         css_classes = 'planned'
         if block.task in context.stale and block.end <= context.now:
             css_classes = 'planned stale'
@@ -130,10 +126,10 @@ def _buildActualItems(context: _CalendarContext, events: tuple[LoggedEvent, ...]
     """The resize attributes have the local day, start, end, note, and task of the event, so calendar.js can post the
     whole edit form again after a drag of the bottom edge.
     """
-    timezone = CONFIG.timezone
+    timezone = config.CONFIG.timezone
     items = []
     for event in events:
-        if event.kind is not EventKind.DID or event.start is None or event.end is None:
+        if not isinstance(event, DidEvent):
             continue
         title = event.note
         if event.task is not None and not title:
@@ -170,7 +166,7 @@ def _renderDay(
     actual: tuple[_CalendarItem, ...],
 ) -> str:
     HALF_HOUR = MINUTES_PER_HOUR // 2
-    grid_start, grid_end = CONFIG.web.computeGridStartMinute(), CONFIG.web.computeGridEndMinute()
+    grid_start, grid_end = config.CONFIG.web.computeGridStartMinute(), config.CONFIG.web.computeGridEndMinute()
     window = grid_end - grid_start
     lines = '\n'.join(
         f'<div class="hour-line{" half" if mark % MINUTES_PER_HOUR else ""}" '
@@ -197,7 +193,7 @@ def _renderDay(
     blocks = '\n'.join(rendered_blocks)
     return (
         f'<div class="day" data-date="{day.isoformat()}">'
-        f'<div class="{head_class}">{DAY_NAMES[day.weekday()]} {day.day}</div>'
+        f'<div class="{head_class}">{Weekday.findForDate(day).value} {day.day}</div>'
         f'<div class="day-body">{lines}\n{blocks}</div></div>'
     )
 
@@ -206,20 +202,19 @@ def _renderCalendarItem(
     context: _CalendarContext,
     item: _CalendarItem,
     box: BlockBox,
-    lane: tuple[float, float],
+    lane: _Lane,
 ) -> str:
-    lane_left, lane_right = lane
-    width = (lane_right - lane_left) / box.columns
-    left = lane_left + box.column * width
+    width = (lane.right_percent - lane.left_percent) / box.column_count
+    left = lane.left_percent + box.column_index * width
 
-    start_text = item.start.astimezone(CONFIG.timezone).strftime('%H:%M')
-    end_text = item.end.astimezone(CONFIG.timezone).strftime('%H:%M')
+    start_text = item.start.astimezone(config.CONFIG.timezone).strftime('%H:%M')
+    end_text = item.end.astimezone(config.CONFIG.timezone).strftime('%H:%M')
 
     tick = ''
     if item.tick_action is not None:
         tick = page_shell.renderPostButton(
             item.tick_action,
-            '&check;',
+            '✓',
             button_class='tick',
             form_class='tick-form',
             return_to=context.here,
@@ -305,7 +300,7 @@ def _renderStaleBanner(context: _CalendarContext) -> str:
 
 
 def _renderGutter() -> str:
-    grid_start, grid_end = CONFIG.web.computeGridStartMinute(), CONFIG.web.computeGridEndMinute()
+    grid_start, grid_end = config.CONFIG.web.computeGridStartMinute(), config.CONFIG.web.computeGridEndMinute()
     window = grid_end - grid_start
     labels = '\n'.join(
         f'<div class="hour-label" style="top:{(mark - grid_start) * 100.0 / window}%">'
@@ -317,8 +312,8 @@ def _renderGutter() -> str:
 
 def _renderLogPanel(context: _CalendarContext, edit_event: LoggedEvent | None) -> str:
     area = context.area
-    timezone = CONFIG.timezone
-    if edit_event is not None and edit_event.start is not None and edit_event.end is not None:
+    timezone = config.CONFIG.timezone
+    if isinstance(edit_event, DidEvent):
         action = f'/{area}/log/{edit_event.id}/edit'
         heading = 'Edit logged event'
         day_value = edit_event.start.astimezone(timezone).date().isoformat()
@@ -360,23 +355,35 @@ def _renderLogPanel(context: _CalendarContext, edit_event: LoggedEvent | None) -
 
 def _visibleOnDay(day: date, item: _CalendarItem) -> bool:
     return (
-        _computeMinuteOfDay(day, item.end) > CONFIG.web.computeGridStartMinute()
-        and _computeMinuteOfDay(day, item.start) < CONFIG.web.computeGridEndMinute()
+        _computeMinuteOfDay(day, item.end) > config.CONFIG.web.computeGridStartMinute()
+        and _computeMinuteOfDay(day, item.start) < config.CONFIG.web.computeGridEndMinute()
     )
 
 
 def _computeMinuteOfDay(day: date, moment: datetime) -> int:
     """When the grid ends after 24:00, a moment after midnight lands in the column of the previous day."""
-    local = moment.astimezone(CONFIG.timezone)
+    local = moment.astimezone(config.CONFIG.timezone)
     return (local.date() - day).days * MINUTES_PER_DAY + local.hour * MINUTES_PER_HOUR + local.minute
 
 
 def _listMinuteMarks(step: int) -> tuple[int, ...]:
-    first = -(-CONFIG.web.computeGridStartMinute() // step) * step
-    return tuple(range(first, CONFIG.web.computeGridEndMinute() + 1, step))
+    first = -(-config.CONFIG.web.computeGridStartMinute() // step) * step
+    return tuple(range(first, config.CONFIG.web.computeGridEndMinute() + 1, step))
 
 
 ### vocabulary #########################################################################
+
+
+@dataclass(frozen=True)
+class _Lane:
+    left_percent: float
+    right_percent: float
+
+
+_PLANNED_LANE = _Lane(left_percent=2.0, right_percent=62.0)
+# the lanes overlap in the middle, so a plan block and a logged event of the same time can be compared
+_ACTUAL_LANE = _Lane(left_percent=50.0, right_percent=98.0)
+_FULL_LANE = _Lane(left_percent=2.0, right_percent=98.0)
 
 
 @dataclass(frozen=True)

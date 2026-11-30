@@ -6,6 +6,7 @@ A span outside the window maps to None.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass, replace
 
 from loom.web.web_vocabulary import BlockBox
 
@@ -34,22 +35,19 @@ def computeBlockBoxes(
             BlockBox(
                 top_percent=(start - day_start_minute) * 100.0 / window,
                 height_percent=(end - start) * 100.0 / window,
-                column=placed[0],
-                columns=placed[1],
+                column_index=placed.index,
+                column_count=placed.count,
             ),
         )
 
     return tuple(boxes)
 
 
-def _assignColumns(spans: Sequence[tuple[int, int] | None]) -> list[tuple[int, int] | None]:
-    """Return a (column, column count of the group) pair for each span, or None for a None span.
-
-    A group is a maximal run of spans that overlap transitively, and two spans that touch at an end don't overlap.
-    """
+def _assignColumns(spans: Sequence[tuple[int, int] | None]) -> list[_Column | None]:
+    """A group is a maximal run of spans that overlap transitively, and two spans that touch at an end don't overlap."""
     ordered = sorted((span, index) for index, span in enumerate(spans) if span is not None)
 
-    placed: list[tuple[int, int] | None] = [None] * len(spans)
+    placed: list[_Column | None] = [None] * len(spans)
     active: list[tuple[int, int]] = []
     group: list[int] = []
     group_width = 0
@@ -58,7 +56,7 @@ def _assignColumns(spans: Sequence[tuple[int, int] | None]) -> list[tuple[int, i
         for member in group:
             column = placed[member]
             if column is not None:
-                placed[member] = (column[0], group_width)
+                placed[member] = replace(column, count=group_width)
 
     for span, index in ordered:
         start, end = span
@@ -71,9 +69,18 @@ def _assignColumns(spans: Sequence[tuple[int, int] | None]) -> list[tuple[int, i
         taken = {column for _, column in active}
         column = next(candidate for candidate in range(len(active) + 1) if candidate not in taken)
         active.append((end, column))
-        placed[index] = (column, 0)
+        placed[index] = _Column(index=column, count=0)
         group.append(index)
         group_width = max(group_width, column + 1)
 
     closeGroup()
     return placed
+
+
+### vocabulary #########################################################################
+
+
+@dataclass(frozen=True)
+class _Column:
+    index: int
+    count: int

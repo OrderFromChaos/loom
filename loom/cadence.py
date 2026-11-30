@@ -17,6 +17,7 @@ from loom.vocabulary import (
     AnchoredCadence,
     CadenceError,
     MonthlyCadence,
+    Weekday,
     WeekdayCadence,
     YearlyCadence,
 )
@@ -34,7 +35,7 @@ def findNextAnchorDay(cadence: AnchoredCadence, today: date) -> date | None:
 def dueOn(cadence: AnchoredCadence, day: date) -> bool:
     match cadence:
         case WeekdayCadence(days=days):
-            return day.weekday() in days
+            return Weekday.findForDate(day) in days
         case MonthlyCadence(day=day_of_month):
             return day.day == min(day_of_month, calendar.monthrange(day.year, day.month)[1])
         case YearlyCadence(month=month, day=day_of_month):

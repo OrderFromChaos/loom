@@ -1,6 +1,6 @@
 """Tests for the area edits of `live_config` and the area checks of `config.parseConfig()`.
 
-Run from the project root. `loom.config` reads ./loom.toml on import:
+Run from the project root:
 
     $ uv run pytest tests/test_config.py
 """
@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from loom import config, live_config
-from loom.vocabulary import Area, ConfigError
+from loom.vocabulary import Area, ConfigError, InvalidSettingError
 
 
 _TWO_AREAS = """timezone = "America/Los_Angeles"
@@ -70,7 +70,7 @@ def testFinishedLandsAboveTheNextSectionsComment(scratch_config: Path) -> None:
 
 def testTheLastOpenAreaCannotBeFinished(scratch_config: Path) -> None:
     live_config.saveAreaFinished(Area('zed'), date(2026, 10, 16))
-    with pytest.raises(ConfigError, match='last open area'):
+    with pytest.raises(InvalidSettingError, match='last open area'):
         live_config.saveAreaFinished(Area('work'), date(2026, 10, 16))
 
 
@@ -95,7 +95,7 @@ def testAreaOrderNumbersTheSwitcherAndSkipsHidden(scratch_config: Path) -> None:
     hidden_demo = '\n[areas.demo]\nwindows = ["Mon-Sun 09:00-21:00"]\ncolor = "#8957e5"\nhidden = true\norder = 9\n'
     scratch_config.write_text(_TWO_AREAS + hidden_demo, encoding='utf-8')
     live_config.saveAreaOrder([Area('zed'), Area('work')])
-    assert live_config.readAreaOrder() == {Area('zed'): 1, Area('work'): 2}
+    assert live_config.readSwitcherOrder() == {Area('zed'): 1, Area('work'): 2}
     text = scratch_config.read_text(encoding='utf-8')
     assert 'color = "#58a6ff"\norder = 2\n\n# the side project\n[areas.zed]' in text
     config.parseConfig(scratch_config)
@@ -108,7 +108,7 @@ _THIRD_AREA = '\n# the errands\n[areas.errands]\nwindows = ["Sat 09:00-12:00"]\n
 def testAnyAreaOrderReadsBackAndKeepsTheComments(scratch_config: Path, order: tuple[Area, ...]) -> None:
     scratch_config.write_text(_TWO_AREAS + _THIRD_AREA, encoding='utf-8')
     live_config.saveAreaOrder(list(order))
-    assert live_config.readAreaOrder() == {area: position for position, area in enumerate(order, start=1)}
+    assert live_config.readSwitcherOrder() == {area: position for position, area in enumerate(order, start=1)}
     text = scratch_config.read_text(encoding='utf-8')
     for comment, table in (('the work area', 'work'), ('the side project', 'zed'), ('the errands', 'errands')):
         assert f'# {comment}\n[areas.{table}]' in text
@@ -118,9 +118,9 @@ def testAnyAreaOrderReadsBackAndKeepsTheComments(scratch_config: Path, order: tu
 def testAreaOrderRefusesHiddenAndRepeatedNames(scratch_config: Path) -> None:
     hidden_zed = _TWO_AREAS.replace('color = "#e3b341"', 'color = "#e3b341"\nhidden = true')
     scratch_config.write_text(hidden_zed, encoding='utf-8')
-    with pytest.raises(ConfigError, match='hidden'):
+    with pytest.raises(InvalidSettingError, match='hidden'):
         live_config.saveAreaOrder([Area('zed'), Area('work')])
-    with pytest.raises(ConfigError, match='twice'):
+    with pytest.raises(InvalidSettingError, match='twice'):
         live_config.saveAreaOrder([Area('work'), Area('work')])
     assert scratch_config.read_text(encoding='utf-8') == hidden_zed
 
@@ -128,5 +128,5 @@ def testAreaOrderRefusesHiddenAndRepeatedNames(scratch_config: Path) -> None:
 def testAreaColorSavesAndRejectsNonHex(scratch_config: Path) -> None:
     live_config.saveAreaColor(Area('zed'), '#123abc')
     assert config.parseConfig(scratch_config).areas[Area('zed')].color == '#123abc'
-    with pytest.raises(ConfigError, match='rrggbb'):
+    with pytest.raises(InvalidSettingError, match='rrggbb'):
         live_config.saveAreaColor(Area('zed'), 'teal')

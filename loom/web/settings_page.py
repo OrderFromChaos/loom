@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from loom import live_config
-from loom.config import CONFIG
+from loom import config, live_config
 from loom.vocabulary import Area
 from loom.web import page_shell
 from loom.web.web_vocabulary import View
@@ -27,14 +26,14 @@ def _renderWindowsSection(area: Area) -> str:
     lines = '\n'.join(live_config.readAreaWindowLines(area))
     return (
         f'<h2>{area} hours</h2>'
-        f'<p class="hint">One per line, local time ({page_shell.escapeHtml(str(CONFIG.timezone))}): '
+        f'<p class="hint">One per line, local time ({page_shell.escapeHtml(str(config.CONFIG.timezone))}): '
         f'<code>Mon-Fri 09:00-12:00</code> or <code>Sat 10:00-18:00</code></p>'
         f'{_renderLinesForm(area, "windows", 6, lines)}'
     )
 
 
 def _renderAreaColorSection(area: Area) -> str:
-    color_input = f'<input type="color" name="color" value="{page_shell.escapeHtml(CONFIG.areas[area].color)}">'
+    color_input = f'<input type="color" name="color" value="{page_shell.escapeHtml(config.CONFIG.areas[area].color)}">'
     return f'<h2>{area} calendar color</h2>{_renderSaveForm(area, "color", color_input)}'
 
 

@@ -8,8 +8,7 @@ from __future__ import annotations
 import html
 from collections.abc import Iterable, Mapping, Sequence
 
-from loom import live_config
-from loom.config import CONFIG
+from loom import config, live_config
 from loom.vocabulary import Area, Task, TaskId
 from loom.web.web_vocabulary import View
 
@@ -77,8 +76,8 @@ def escapeHtml(raw_text: str) -> str:
 
 
 def _listSwitcherAreas() -> tuple[Area, ...]:
-    order = live_config.readAreaOrder()
-    in_file = list(CONFIG.areas)
+    order = live_config.readSwitcherOrder()
+    in_file = list(config.CONFIG.areas)
     return tuple(
         sorted(
             (candidate for candidate in in_file if _shownOnSwitcher(candidate)),
@@ -88,14 +87,14 @@ def _listSwitcherAreas() -> tuple[Area, ...]:
 
 
 def _shownOnSwitcher(candidate: Area) -> bool:
-    settings = CONFIG.areas[candidate]
+    settings = config.CONFIG.areas[candidate]
     return settings.finished is None and not settings.hidden
 
 
 def _renderAreaLink(candidate: Area, area: Area, active: View) -> str:
-    finished = ' finished' if CONFIG.areas[candidate].finished is not None else ''
+    finished = ' finished' if config.CONFIG.areas[candidate].finished is not None else ''
     drag = f' draggable="true" data-area-name="{candidate}"' if _shownOnSwitcher(candidate) else ''
-    color = f' style="--area-color:{escapeHtml(CONFIG.areas[candidate].color)}"'
+    color = f' style="--area-color:{escapeHtml(config.CONFIG.areas[candidate].color)}"'
     if candidate == area:
         return f'<span class="area-now{finished}"{color}{drag}>{candidate}</span>'
     return f'<a class="area-link{finished}" href="/{candidate}/{active.value}"{color}{drag}>{candidate}</a>'
@@ -105,14 +104,14 @@ def _renderAreaMenu(area: Area) -> str:
     NEW_AREA_COLOR = '#e3b341'
     hidden = ''.join(
         f'<li><a href="/{name}/tasks">{name}</a></li>'
-        for name, settings in CONFIG.areas.items()
+        for name, settings in config.CONFIG.areas.items()
         if settings.hidden and settings.finished is None
     )
     hidden_list = f'<ul class="finished-areas">{hidden}</ul>' if hidden else ''
     finished = ''.join(
         f'<li><a href="/{name}/tasks">{name}</a> <span class="hint">finished {settings.finished.isoformat()}</span>'
         f'{renderPostButton(f"/{name}/area/reopen", "reopen", button_class="button small")}</li>'
-        for name, settings in CONFIG.areas.items()
+        for name, settings in config.CONFIG.areas.items()
         if settings.finished is not None
     )
     finished_list = f'<ul class="finished-areas">{finished}</ul>' if finished else ''
@@ -131,7 +130,7 @@ def _renderAreaMenu(area: Area) -> str:
 
 def renderPostButton(
     action: str,
-    label_html: str,
+    label: str,
     *,
     button_class: str,
     form_class: str = 'inline-form',
@@ -139,7 +138,6 @@ def renderPostButton(
     title: str | None = None,
     hidden_fields: Sequence[tuple[str, str]] = (),
 ) -> str:
-    """`label_html`, `button_class`, and `form_class` go in unescaped. The other values are escaped."""
     fields = ''
     if return_to is not None:
         fields += f'<input type="hidden" name="return_to" value="{escapeHtml(return_to)}">'
@@ -148,8 +146,8 @@ def renderPostButton(
     title_attribute = f' title="{escapeHtml(title)}"' if title is not None else ''
 
     return (
-        f'<form method="post" action="{escapeHtml(action)}" class="{form_class}">{fields}'
-        f'<button class="{button_class}"{title_attribute}>{label_html}</button></form>'
+        f'<form method="post" action="{escapeHtml(action)}" class="{escapeHtml(form_class)}">{fields}'
+        f'<button class="{escapeHtml(button_class)}"{title_attribute}>{escapeHtml(label)}</button></form>'
     )
 
 

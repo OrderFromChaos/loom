@@ -6,9 +6,8 @@ from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime, time
 
-from loom import scheduler, store
-from loom.config import CONFIG
-from loom.vocabulary import GoalId, Priority, Status, Task, TaskId, TaskOrder
+from loom import config, scheduler, store
+from loom.vocabulary import Category, GoalId, Priority, Status, Task, TaskId, TaskOrder
 from loom.web import request_fields, responses
 from loom.web.web_vocabulary import FormError, Request, Response
 
@@ -89,7 +88,7 @@ def _handleTaskChange(request: Request, change: Callable[[Task], Task]) -> Respo
 def _applyTaskEditForm(form: Mapping[str, str], task: Task) -> Task:
     """
     Raises:
-        FormError: a field is absent or malformed, or the color isn't a palette preset.
+        FormError: a field is absent or malformed, or the category isn't a palette preset.
     """
     status = request_fields.readFormEnum(form, 'status', Status)
     completed = task.completed
@@ -108,18 +107,18 @@ def _applyTaskEditForm(form: Mapping[str, str], task: Task) -> Task:
         priority=request_fields.readFormEnum(form, 'priority', Priority),
         auto_schedule='auto_schedule' in form,
         completed=completed,
-        color=_readFormColor(form, task),
+        category=_readFormCategory(form, task),
         not_before=_readFormNotBefore(form),
     )
 
 
-def _readFormColor(form: Mapping[str, str], task: Task) -> str | None:
-    raw_color = form.get('color', '').strip()
-    if not raw_color:
+def _readFormCategory(form: Mapping[str, str], task: Task) -> Category | None:
+    raw_category = form.get('color', '').strip()
+    if not raw_category:
         return None
-    if raw_color not in CONFIG.palette and raw_color != task.color:
-        raise FormError(f'{raw_color!r} is not a palette preset (add it on the Settings page)')
-    return raw_color
+    if raw_category not in config.CONFIG.palette and raw_category != task.category:
+        raise FormError(f'{raw_category!r} is not a palette preset (add it on the Settings page)')
+    return Category(raw_category)
 
 
 def _readFormNotBefore(form: Mapping[str, str]) -> datetime | None:
@@ -133,7 +132,7 @@ def _readFormNotBefore(form: Mapping[str, str]) -> datetime | None:
     time_of_day = (
         request_fields.readFormClock(form, 'not_before_time') if form.get('not_before_time', '').strip() else time(0)
     )
-    return datetime.combine(day, time_of_day, tzinfo=CONFIG.timezone).astimezone(UTC)
+    return datetime.combine(day, time_of_day, tzinfo=config.CONFIG.timezone).astimezone(UTC)
 
 
 def handleTickTask(request: Request) -> Response:

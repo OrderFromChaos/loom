@@ -24,8 +24,8 @@ class View(Enum):
 class BlockBox:
     top_percent: float
     height_percent: float
-    column: int  # the box is in this sub-column of the overlap group
-    columns: int  # the lane is split into this many sub-columns for the overlap group
+    column_index: int
+    column_count: int
 
 
 class MoveDirection(Enum):

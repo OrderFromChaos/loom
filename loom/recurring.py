@@ -1,6 +1,6 @@
 """Materialize recurring templates into real tasks, on calendar dates or by interval.
 
-The clock of a template is the time in last_added. wait_for_completion applies to each kind of cadence:
+wait_for_completion applies to each kind of cadence:
 
     waits      one copy at most is open. An interval counts from the later of the
                last completion and the last spawn (shaving: you only shave once)
@@ -19,7 +19,6 @@ from datetime import UTC, date, datetime, time, timedelta
 from enum import Enum
 
 from loom import cadence, config, graph, store
-from loom.config import CONFIG
 from loom.vocabulary import (
     AnchoredCadence,
     Area,
@@ -64,8 +63,8 @@ def spawnDueCopies(area: Area, now: datetime) -> int:
     updated = dict(templates)
     spawned = 0
     for template in templates.values():
-        clock = _TemplateClock(template, done_dates.get(template.id))
-        occurrences = clock.listOwed(today, open_copy=open_counts[template.id] > 0)
+        template_clock = _TemplateClock(template, done_dates.get(template.id))
+        occurrences = template_clock.listOwed(today, open_copy=open_counts[template.id] > 0)
         if not occurrences:
             continue
         for occurrence in occurrences:
@@ -73,7 +72,7 @@ def spawnDueCopies(area: Area, now: datetime) -> int:
             spawned += 1
         updated[template.id] = replace(
             template,
-            last_added=clock.computeClockAfterSpawn(occurrences[-1], now),
+            clock=template_clock.computeClockAfterSpawn(occurrences[-1], now),
             next_due=None,
         )
 
@@ -88,16 +87,16 @@ def spawnDueCopies(area: Area, now: datetime) -> int:
 def collectLastDoneDates(tasks: Mapping[TaskId, Task]) -> dict[RecurringId, date]:
     done: dict[RecurringId, date] = {}
     for task in tasks.values():
-        if task.origin is None or task.completed is None:
+        if task.copy_of is None or task.completed is None:
             continue
         when = config.computeLocalDate(task.completed)
-        if task.origin not in done or when > done[task.origin]:
-            done[task.origin] = when
+        if task.copy_of not in done or when > done[task.copy_of]:
+            done[task.copy_of] = when
     return done
 
 
 def countOpenCopies(tasks: Mapping[TaskId, Task]) -> Counter[RecurringId]:
-    return Counter(task.origin for task in tasks.values() if task.origin is not None and graph.stillOpen(task))
+    return Counter(task.copy_of for task in tasks.values() if task.copy_of is not None and graph.stillOpen(task))
 
 
 def listOwedOccurrences(
@@ -187,7 +186,7 @@ def _buildRootCopy(template: RecurringTask, now: datetime, occurrence: date) -> 
         priority=template.priority,
         created=now,
         completed=None,
-        origin=template.id,
+        copy_of=template.id,
     )
 
 
@@ -204,9 +203,6 @@ def groupStepsByParent(
 
 def pullAhead(area: Area, template_id: RecurringId, now: datetime) -> TaskId:
     """
-    Returns:
-        The id of the root task of the copy.
-
     Raises:
         TemplateNotFoundError: the template doesn't exist.
         StoreError: a data file can't be read or parsed, or changed on disk during the call.
@@ -220,7 +216,7 @@ def pullAhead(area: Area, template_id: RecurringId, now: datetime) -> TaskId:
     tasks = area_store.loadTasks()
     copy = buildCopy(template, area_store.loadSteps(), now, config.computeLocalDate(now))
     tasks.update((task.id, task) for task in copy)
-    templates[template.id] = replace(template, last_added=now, next_due=None)
+    templates[template.id] = replace(template, clock=now, next_due=None)
     area_store.saveTasks(tasks)
     area_store.saveTemplates(templates)
 
@@ -241,13 +237,13 @@ def delayToNow(area: Area, template_id: RecurringId, now: datetime) -> None:
 
     tasks = area_store.loadTasks()
     area_store.saveTasks(_mergeOpenCopies(template, tasks, now))
-    templates[template.id] = replace(template, last_added=now, next_due=None)
+    templates[template.id] = replace(template, clock=now, next_due=None)
     area_store.saveTemplates(templates)
 
 
 def _mergeOpenCopies(template: RecurringTask, tasks: Mapping[TaskId, Task], now: datetime) -> dict[TaskId, Task]:
     copies = sorted(
-        (task for task in tasks.values() if task.origin == template.id and graph.stillOpen(task)),
+        (task for task in tasks.values() if task.copy_of == template.id and graph.stillOpen(task)),
         key=lambda task: (task.created, task.id),
     )
     if not copies:
@@ -334,7 +330,7 @@ class _TemplateClock:
     def computeClockAfterSpawn(self, last_occurrence: date, now: datetime) -> datetime:
         match self._findRhythm():
             case _Rhythm.FIXED:
-                return datetime.combine(last_occurrence, time(0), tzinfo=CONFIG.timezone).astimezone(UTC)
+                return datetime.combine(last_occurrence, time(0), tzinfo=config.CONFIG.timezone).astimezone(UTC)
             case _Rhythm.RESTARTS:
                 return now
 
@@ -356,8 +352,8 @@ class _TemplateClock:
 
     def _computeLastClockDate(self) -> date | None:
         known = []
-        if self.template.last_added is not None:
-            known.append(config.computeLocalDate(self.template.last_added))
+        if self.template.clock is not None:
+            known.append(config.computeLocalDate(self.template.clock))
         if self.template.wait_for_completion and self.last_done is not None:
             known.append(self.last_done)
         return max(known, default=None)

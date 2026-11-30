@@ -1,6 +1,6 @@
 """Handle the POST routes that edit loom.toml.
 
-Each route but the switcher order restarts the server, because `CONFIG` is parsed once at startup.
+Each route but the switcher order restarts the server, because `loadConfig()` reads loom.toml at startup.
 """
 
 from __future__ import annotations
@@ -8,7 +8,6 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from loom import config, live_config
-from loom.config import CONFIG
 from loom.vocabulary import Area
 from loom.web import request_fields, responses
 from loom.web.web_vocabulary import FormError, Request, Response
@@ -18,7 +17,7 @@ def handleSaveWindows(request: Request) -> Response:
     """
     Raises:
         FormError: the windows field is empty.
-        ConfigError: a window line doesn't parse, or loom.toml can't be read.
+        InvalidSettingError: a window line doesn't parse.
     """
     area = request_fields.readArea(request)
     lines = [line.strip() for line in request_fields.readFormText(request.form, 'windows').splitlines() if line.strip()]
@@ -30,7 +29,7 @@ def handleSaveAreaColor(request: Request) -> Response:
     """
     Raises:
         FormError: the color field is empty.
-        ConfigError: the color isn't "#rrggbb", or loom.toml can't be read.
+        InvalidSettingError: the color isn't "#rrggbb".
     """
     area = request_fields.readArea(request)
     live_config.saveAreaColor(area, request_fields.readFormText(request.form, 'color'))
@@ -41,7 +40,9 @@ def handleSavePalette(request: Request) -> Response:
     """
     Raises:
         FormError: a line isn't "Name #rrggbb".
-        ConfigError: a name is empty or repeats, a color isn't "#rrggbb", or a category rule uses a removed preset.
+        InvalidSettingError: a name is empty or repeats, a color isn't "#rrggbb", or a category rule uses a removed
+            preset.
+        ConfigError: [categories] in loom.toml is malformed.
     """
     entries = _parseLinePairs(request.form.get('palette', ''), separator=' ', shape='Name #rrggbb')
     live_config.savePalette(entries)
@@ -66,7 +67,8 @@ def handleSaveCategories(request: Request) -> Response:
     """
     Raises:
         FormError: a line isn't "pattern -> Category".
-        ConfigError: a pattern is empty, repeats, or doesn't compile, or a category isn't a palette name.
+        InvalidSettingError: a pattern is empty, repeats, or doesn't compile, or a category isn't a palette name.
+        ConfigError: [palette] in loom.toml is malformed.
     """
     entries = _parseLinePairs(request.form.get('categories', ''), separator=' -> ', shape='pattern -> Category')
     live_config.saveCategoryRules(entries)
@@ -77,7 +79,7 @@ def handleAddArea(request: Request) -> Response:
     """
     Raises:
         FormError: the name or the color field is empty.
-        ConfigError: the name is malformed, reserved, or taken, or the color isn't "#rrggbb".
+        InvalidSettingError: the name is malformed, reserved, or taken, or the color isn't "#rrggbb".
     """
     area_name = request_fields.readFormText(request.form, 'name').strip().lower()
     live_config.saveNewArea(area_name, request_fields.readFormText(request.form, 'color').strip())
@@ -88,7 +90,7 @@ def handleSaveAreaOrder(request: Request) -> Response:
     """
     Raises:
         FormError: the order field is empty.
-        ConfigError: a name isn't an area in loom.toml, is hidden, or repeats.
+        InvalidSettingError: a name isn't an area in loom.toml, is hidden, or repeats.
     """
     areas = [
         Area(area_name) for area_name in request_fields.readFormText(request.form, 'order').split(',') if area_name
@@ -100,14 +102,14 @@ def handleSaveAreaOrder(request: Request) -> Response:
 def handleFinishArea(request: Request) -> Response:
     """
     Raises:
-        ConfigError: the area isn't in loom.toml, or the area is the last open area.
+        InvalidSettingError: the area isn't in loom.toml, or the area is the last open area.
     """
     area = request_fields.readArea(request)
     live_config.saveAreaFinished(area, config.computeLocalDate(datetime.now(UTC)))
 
     still_open = sorted(
         (other for other in config.listOpenAreas() if other != area),
-        key=lambda other: CONFIG.areas[other].hidden,
+        key=lambda other: config.CONFIG.areas[other].hidden,
     )
     landing = request.home_area if request.home_area in still_open else still_open[0]
     return responses.buildRestartPage(f'/{landing}/tasks')
@@ -116,7 +118,7 @@ def handleFinishArea(request: Request) -> Response:
 def handleReopenArea(request: Request) -> Response:
     """
     Raises:
-        ConfigError: the area isn't in loom.toml.
+        InvalidSettingError: the area isn't in loom.toml.
     """
     area = request_fields.readArea(request)
     live_config.saveAreaFinished(area, None)

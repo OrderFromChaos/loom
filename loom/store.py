@@ -33,13 +33,15 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TypeVar
 
-from loom import cadence, values
-from loom.config import CONFIG
+from loom import cadence, config, values
 from loom.vocabulary import (
-    DAY_NAMES,
+    WEEKDAYS,
+    AckEvent,
     Area,
     Cadence,
     CadenceError,
+    Category,
+    DidEvent,
     EventId,
     EventKind,
     EventSource,
@@ -65,6 +67,7 @@ from loom.vocabulary import (
     TaskId,
     TaskOrder,
     Unplaced,
+    Weekday,
     WeekdayCadence,
     YearlyCadence,
 )
@@ -87,7 +90,7 @@ _DEFAULT_PREFERENCES = Preferences(order=TaskOrder.DEADLINE)
 
 
 def openStore(area: Area) -> Store:
-    return Store(CONFIG.data_root / area)
+    return Store(config.CONFIG.data_root / area)
 
 
 def generateTaskId() -> TaskId:
@@ -364,8 +367,9 @@ def _parseTask(raw_id: str, raw_record: object, data_path: Path) -> Task:
 
     try:
         parent = values.enforceOptional(raw_record.get('parent'), values.enforceString, 'parent')
+        category = values.enforceOptional(raw_record.get('color'), values.enforceString, 'color')
         goal = values.enforceOptional(raw_record.get('goal'), values.enforceString, 'goal')
-        origin = values.enforceOptional(raw_record.get('origin'), values.enforceString, 'origin')
+        copy_of = values.enforceOptional(raw_record.get('origin'), values.enforceString, 'origin')
         return Task(
             id=TaskId(raw_id),
             title=values.enforceString(raw_record.get('title'), 'title'),
@@ -386,8 +390,8 @@ def _parseTask(raw_id: str, raw_record: object, data_path: Path) -> Task:
             priority=Priority(values.enforceString(raw_record.get('priority'), 'priority')),
             created=_parseTimestamp(raw_record.get('created'), 'created'),
             completed=values.enforceOptional(raw_record.get('completed'), _parseTimestamp, 'completed'),
-            origin=RecurringId(origin) if origin is not None else None,
-            color=values.enforceOptional(raw_record.get('color'), values.enforceString, 'color'),
+            copy_of=RecurringId(copy_of) if copy_of is not None else None,
+            category=Category(category) if category is not None else None,
             not_before=values.enforceOptional(raw_record.get('not_before'), _parseTimestamp, 'not_before'),
         )
     except ValueError as exc:
@@ -428,7 +432,7 @@ def _parseTemplate(raw_id: str, raw_record: object, data_path: Path) -> Recurrin
                 'wait_for_completion',
             ),
             created=_parseTimestamp(raw_record.get('created'), 'created'),
-            last_added=values.enforceOptional(raw_record.get('last_added'), _parseTimestamp, 'last_added'),
+            clock=values.enforceOptional(raw_record.get('last_added'), _parseTimestamp, 'last_added'),
             next_due=next_due,
         )
     except (ValueError, CadenceError) as exc:
@@ -436,17 +440,17 @@ def _parseTemplate(raw_id: str, raw_record: object, data_path: Path) -> Recurrin
 
 
 def _readCadence(record: Mapping[str, object]) -> Cadence:
-    day_numbers = values.enforceOptional(record.get('days'), _parseDayNumbers, 'days') or frozenset()
+    weekdays = values.enforceOptional(record.get('days'), _parseWeekdays, 'days') or frozenset()
     every_days = values.enforceOptional(record.get('every_days'), values.enforcePositiveInt, 'every_days')
     day_of_month = values.enforceOptional(record.get('day_of_month'), values.enforcePositiveInt, 'day_of_month')
     raw_date_of_year = values.enforceOptional(record.get('date_of_year'), values.enforceString, 'date_of_year')
     keys = "'days', 'every_days', 'day_of_month' or 'date_of_year'"
-    given = [bool(day_numbers), every_days is not None, day_of_month is not None, raw_date_of_year is not None]
+    given = [bool(weekdays), every_days is not None, day_of_month is not None, raw_date_of_year is not None]
     if sum(given) > 1:
         raise ValueError(f'only one of {keys} may be set')
 
-    if day_numbers:
-        return WeekdayCadence(days=day_numbers)
+    if weekdays:
+        return WeekdayCadence(days=weekdays)
     if every_days is not None:
         return IntervalCadence(every_days=every_days)
     if day_of_month is not None:
@@ -506,8 +510,8 @@ def _parseBlock(raw_record: object) -> PlanBlock:
         task=TaskId(values.enforceString(raw_record.get('task'), 'task')),
         start=_parseTimestamp(raw_record.get('start'), 'start'),
         end=_parseTimestamp(raw_record.get('end'), 'end'),
-        chunk=values.enforcePositiveInt(raw_record.get('chunk'), 'chunk'),
-        chunks=values.enforcePositiveInt(raw_record.get('chunks'), 'chunks'),
+        chunk_number=values.enforcePositiveInt(raw_record.get('chunk'), 'chunk'),
+        chunk_count=values.enforcePositiveInt(raw_record.get('chunks'), 'chunks'),
     )
     if block.end <= block.start:
         raise ValueError(f'block for {block.task} ends before it starts')
@@ -537,10 +541,9 @@ def _parseEvent(raw_record: object) -> LoggedEvent:
             end = _parseTimestamp(raw_record.get('end'), 'end')
             if end <= start:
                 raise ValueError('event ends before it starts')
-            return LoggedEvent(
+            return DidEvent(
                 id=EventId(values.enforceString(raw_record.get('id'), 'id')),
-                kind=kind,
-                at=_parseTimestamp(raw_record.get('at'), 'at'),
+                written_at=_parseTimestamp(raw_record.get('at'), 'at'),
                 start=start,
                 end=end,
                 note=values.enforceOptional(raw_record.get('note'), values.enforceString, 'note') or '',
@@ -550,15 +553,10 @@ def _parseEvent(raw_record: object) -> LoggedEvent:
         case EventKind.ACK:
             if task is None:
                 raise ValueError('an ack must name a task')
-            return LoggedEvent(
+            return AckEvent(
                 id=EventId(values.enforceString(raw_record.get('id'), 'id')),
-                kind=kind,
-                at=_parseTimestamp(raw_record.get('at'), 'at'),
-                start=None,
-                end=None,
-                note='',
+                written_at=_parseTimestamp(raw_record.get('at'), 'at'),
                 task=task,
-                source=EventSource.MANUAL,
             )
 
 
@@ -586,8 +584,8 @@ def _serializeTask(task: Task) -> dict[str, object]:
         'priority': task.priority.value,
         'created': task.created.isoformat(),
         'completed': task.completed.isoformat() if task.completed else None,
-        'origin': task.origin,
-        'color': task.color,
+        'origin': task.copy_of,
+        'color': task.category,
         'not_before': task.not_before.isoformat() if task.not_before else None,
     }
 
@@ -604,7 +602,7 @@ def _serializeTemplate(template: RecurringTask) -> dict[str, object]:
         'deadline_after_days': template.deadline_after_days,
         'wait_for_completion': template.wait_for_completion,
         'created': template.created.isoformat(),
-        'last_added': template.last_added.isoformat() if template.last_added else None,
+        'last_added': template.clock.isoformat() if template.clock else None,
         'next_due': template.next_due.isoformat() if template.next_due else None,
     }
 
@@ -613,7 +611,7 @@ def _serializeCadence(template_cadence: Cadence) -> dict[str, object]:
     unused: dict[str, object] = {'days': [], 'every_days': None, 'day_of_month': None, 'date_of_year': None}
     match template_cadence:
         case WeekdayCadence(days=days):
-            return {**unused, 'days': [DAY_NAMES[number] for number in sorted(days)]}
+            return {**unused, 'days': [day.value for day in WEEKDAYS if day in days]}
         case IntervalCadence(every_days=every_days):
             return {**unused, 'every_days': every_days}
         case MonthlyCadence(day=day_of_month):
@@ -638,26 +636,26 @@ def _serializeBlock(block: PlanBlock) -> dict[str, object]:
         'task': block.task,
         'start': block.start.isoformat(),
         'end': block.end.isoformat(),
-        'chunk': block.chunk,
-        'chunks': block.chunks,
+        'chunk': block.chunk_number,
+        'chunks': block.chunk_count,
     }
 
 
 def _serializeEvent(event: LoggedEvent) -> dict[str, object]:
-    match event.kind:
-        case EventKind.DID:
+    match event:
+        case DidEvent():
             return {
                 'id': event.id,
-                'kind': event.kind.value,
-                'at': event.at.isoformat(),
-                'start': event.start.isoformat() if event.start else None,
-                'end': event.end.isoformat() if event.end else None,
+                'kind': EventKind.DID.value,
+                'at': event.written_at.isoformat(),
+                'start': event.start.isoformat(),
+                'end': event.end.isoformat(),
                 'note': event.note,
                 'task': event.task,
                 'source': event.source.value,
             }
-        case EventKind.ACK:
-            return {'id': event.id, 'kind': event.kind.value, 'at': event.at.isoformat(), 'task': event.task}
+        case AckEvent():
+            return {'id': event.id, 'kind': EventKind.ACK.value, 'at': event.written_at.isoformat(), 'task': event.task}
 
 
 def _parseTimestamp(value: object, name: str) -> datetime:
@@ -679,11 +677,11 @@ def _parseDate(value: object, name: str) -> date:
         raise ValueError(f'{name}: {raw_date!r} is not a YYYY-MM-DD date') from exc
 
 
-def _parseDayNumbers(value: object, name: str) -> frozenset[int]:
-    day_names = values.enforceStringList(value, name)
-    if not all(day_name in DAY_NAMES for day_name in day_names):
-        raise ValueError(f'{name} entries must be one of {", ".join(DAY_NAMES)}')
-    return frozenset(DAY_NAMES.index(day_name) for day_name in day_names)
+def _parseWeekdays(value: object, name: str) -> frozenset[Weekday]:
+    try:
+        return frozenset(Weekday(day_name) for day_name in values.enforceStringList(value, name))
+    except ValueError as exc:
+        raise ValueError(f'{name} entries must be one of {", ".join(day.value for day in WEEKDAYS)}') from exc
 
 
 def _reject(data_path: Path, reason: str) -> StoreError:

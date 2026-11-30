@@ -22,14 +22,31 @@ EventId = NewType('EventId', str)
 RecurringId = NewType('RecurringId', str)
 StepId = NewType('StepId', str)
 Color = NewType('Color', str)
-Area = NewType('Area', str)  # an area has an [areas.<name>] table in loom.toml
+Category = NewType('Category', str)
+Area = NewType('Area', str)
 
-DAY_NAMES = ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')
 # fmt: off
 MONTH_NAMES = ('Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec')
 # fmt: on
 MINUTES_PER_HOUR = 60
 MINUTES_PER_DAY = 24 * MINUTES_PER_HOUR
+
+
+class Weekday(Enum):
+    MON = 'Mon'
+    TUE = 'Tue'
+    WED = 'Wed'
+    THU = 'Thu'
+    FRI = 'Fri'
+    SAT = 'Sat'
+    SUN = 'Sun'
+
+    @classmethod
+    def findForDate(cls, day: date) -> Weekday:
+        return WEEKDAYS[day.weekday()]
+
+
+WEEKDAYS = tuple(Weekday)
 
 
 class Status(Enum):
@@ -102,9 +119,8 @@ class Task:
     priority: Priority
     created: datetime
     completed: datetime | None
-    origin: RecurringId | None = None  # the root task of a recurring copy has the template id. A subtask has None
-    # the value is a [palette] name
-    color: str | None = None
+    copy_of: RecurringId | None = None
+    category: Category | None = None
     not_before: datetime | None = None
 
 
@@ -118,7 +134,7 @@ class Preferences:
 
 @dataclass(frozen=True)
 class WeekdayCadence:
-    days: frozenset[int]  # the days are weekday numbers, and Monday is 0
+    days: frozenset[Weekday]
 
 
 @dataclass(frozen=True)
@@ -154,7 +170,7 @@ class RecurringTask:
     deadline_after_days: int | None
     wait_for_completion: bool
     created: datetime
-    last_added: datetime | None
+    clock: datetime | None
     next_due: date | None = None
 
 
@@ -180,15 +196,24 @@ class FixedEvent:
 
 
 @dataclass(frozen=True)
-class LoggedEvent:
+class DidEvent:
     id: EventId
-    kind: EventKind
-    at: datetime  # the time the entry was written
-    start: datetime | None  # an ack has None as start and end
-    end: datetime | None
+    written_at: datetime
+    start: datetime
+    end: datetime
     note: str
-    task: TaskId | None  # an unattributed did event has None
+    task: TaskId | None
     source: EventSource
+
+
+@dataclass(frozen=True)
+class AckEvent:
+    id: EventId
+    written_at: datetime
+    task: TaskId
+
+
+LoggedEvent = DidEvent | AckEvent
 
 
 @dataclass(frozen=True)
@@ -196,8 +221,8 @@ class PlanBlock:
     task: TaskId
     start: datetime
     end: datetime
-    chunk: int  # a task's chunks are numbered from 1 to `chunks`
-    chunks: int
+    chunk_number: int
+    chunk_count: int
 
 
 @dataclass(frozen=True)
@@ -251,7 +276,7 @@ class OrderedPlacement:
 
 @dataclass(frozen=True)
 class WeeklyWindow:
-    days: frozenset[int]  # the days are weekday numbers, and Monday is 0
+    days: frozenset[Weekday]
     start: time
     end: time
 
@@ -259,7 +284,7 @@ class WeeklyWindow:
 @dataclass(frozen=True)
 class CategoryRule:
     pattern: re.Pattern[str]
-    category: str
+    category: Category
 
 
 @dataclass(frozen=True)
@@ -304,9 +329,7 @@ class Config:
     scheduler: SchedulerConfig
     web: WebConfig
     areas: Mapping[Area, AreaConfig]
-    # a category name maps to a color
-    palette: Mapping[str, Color]
-    # the rules are in file order
+    palette: Mapping[Category, Color]
     categories: tuple[CategoryRule, ...]
 
 
@@ -320,6 +343,10 @@ class DeadlineEntry:
 
 
 class ConfigError(RuntimeError):
+    pass
+
+
+class InvalidSettingError(RuntimeError):
     pass
 
 

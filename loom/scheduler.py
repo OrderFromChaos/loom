@@ -7,12 +7,11 @@ from __future__ import annotations
 
 import logging
 import sys
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 
-from loom import graph, store, timemap
-from loom.config import CONFIG
+from loom import config, graph, store, timemap
 from loom.vocabulary import (
     Area,
     OrderedPlacement,
@@ -49,8 +48,8 @@ def runPlan(area: Area, now: datetime) -> Plan:
 
     order = area_store.loadPreferences().order
     selection = selectCandidates(tasks, order)
-    slots = timemap.computeFreeSlots(area, fixed, now, CONFIG.horizon_days)
-    horizon_end = now + timedelta(days=CONFIG.horizon_days)
+    slots = timemap.computeFreeSlots(area, fixed, now, config.CONFIG.horizon_days)
+    horizon_end = now + timedelta(days=config.CONFIG.horizon_days)
     in_reach = tuple(task for task in selection.candidates if task.not_before is None or task.not_before < horizon_end)
     ordered = placeInOrder(in_reach, tuple(slots), order=order, now=now)
     placement = ordered.placement
@@ -127,7 +126,7 @@ def placeTasks(candidates: Iterable[Task], slots: Iterable[Slot]) -> Placement:
     unplaced: list[Unplaced] = []
     for task in candidates:
         fit = _fitTask(task, free)
-        if fit.blocks is None:
+        if fit is None:
             reason = Reason.MISSES_DEADLINE if task.deadline is not None else Reason.NO_ROOM
             unplaced.append(Unplaced(task=task.id, reason=reason))
         else:
@@ -138,56 +137,44 @@ def placeTasks(candidates: Iterable[Task], slots: Iterable[Slot]) -> Placement:
     return Placement(blocks=tuple(placed), unplaced=tuple(unplaced))
 
 
-def _fitTask(task: Task, free: Sequence[Slot]) -> _Fit:
+def _fitTask(task: Task, free: tuple[Slot, ...]) -> _Fit | None:
     remaining = task.estimate_minutes
     if remaining is None:
-        return _Fit(blocks=None, free_after=tuple(free))
+        return None
 
     cutoff = _computeDeadlineCutoff(task.deadline) if task.deadline is not None else None
-    floor = task.not_before
-    min_chunk = CONFIG.scheduler.min_chunk_minutes
-    max_chunk = CONFIG.scheduler.max_chunk_minutes
-
-    working = list(free)
+    min_chunk = config.CONFIG.scheduler.min_chunk_minutes
+    max_chunk = config.CONFIG.scheduler.max_chunk_minutes
     pieces: list[Slot] = []
-    index = 0
-    while remaining > 0 and index < len(working):
-        slot = working[index]
-        start = max(slot.start, floor) if floor is not None else slot.start
-        if cutoff is not None and start >= cutoff:
-            break
-
-        usable_end = min(slot.end, cutoff) if cutoff is not None else slot.end
-        available = (usable_end - start) // timedelta(minutes=1)
-        chunk = min(remaining, available, max_chunk)
-        if chunk <= 0 or (chunk < min_chunk and chunk < remaining):
-            index += 1
-            continue
-
-        chunk_end = start + timedelta(minutes=chunk)
-        pieces.append(Slot(start=start, end=chunk_end))
-        remaining -= chunk
-        leftover = []
-        if slot.start < start:
-            leftover.append(Slot(start=slot.start, end=start))
-        if chunk_end < slot.end:
-            leftover.append(Slot(start=chunk_end, end=slot.end))
-        working[index : index + 1] = leftover
-        if slot.start < start:
-            index += 1
+    for slot in free:
+        usable = _clipSlot(slot, task.not_before, cutoff)
+        while remaining > 0 and usable is not None:
+            chunk = min(remaining, (usable.end - usable.start) // timedelta(minutes=1), max_chunk)
+            if chunk < min_chunk and chunk < remaining:
+                break
+            piece = Slot(start=usable.start, end=usable.start + timedelta(minutes=chunk))
+            pieces.append(piece)
+            remaining -= chunk
+            usable = Slot(start=piece.end, end=usable.end) if piece.end < usable.end else None
 
     if remaining > 0:
-        return _Fit(blocks=None, free_after=tuple(free))
+        return None
 
     blocks = tuple(
-        PlanBlock(task=task.id, start=piece.start, end=piece.end, chunk=number, chunks=len(pieces))
+        PlanBlock(task=task.id, start=piece.start, end=piece.end, chunk_number=number, chunk_count=len(pieces))
         for number, piece in enumerate(pieces, start=1)
     )
-    return _Fit(blocks=blocks, free_after=tuple(working))
+    return _Fit(blocks=blocks, free_after=timemap.subtractSlots(free, pieces))
+
+
+def _clipSlot(slot: Slot, not_before: datetime | None, cutoff: datetime | None) -> Slot | None:
+    start = max(slot.start, not_before) if not_before is not None else slot.start
+    end = min(slot.end, cutoff) if cutoff is not None else slot.end
+    return Slot(start=start, end=end) if start < end else None
 
 
 def _computeDeadlineCutoff(deadline: date) -> datetime:
-    day_after = datetime.combine(deadline + timedelta(days=1), time(0), tzinfo=CONFIG.timezone)
+    day_after = datetime.combine(deadline + timedelta(days=1), time(0), tzinfo=config.CONFIG.timezone)
     return day_after.astimezone(UTC)
 
 
@@ -235,5 +222,5 @@ _SchedulingKey = tuple[bool, date, int, int, datetime, TaskId]
 
 @dataclass(frozen=True)
 class _Fit:
-    blocks: tuple[PlanBlock, ...] | None  # None when the task doesn't fit
+    blocks: tuple[PlanBlock, ...]
     free_after: tuple[Slot, ...]

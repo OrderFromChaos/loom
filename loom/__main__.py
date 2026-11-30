@@ -40,7 +40,9 @@ import sys
 from datetime import UTC, datetime
 from enum import Enum
 
+from loom import config, graph, recurring, scheduler, store
 from loom.vocabulary import Area, ConfigError, StoreError
+from loom.web import server
 
 
 EXIT_SUCCESS = 0
@@ -68,6 +70,7 @@ def main() -> int:
     configureLogging()
 
     try:
+        config.loadConfig(config.CONFIG_PATH)
         match Command(args.command):
             case Command.SERVE:
                 return servePages(Area(args.area), args.port)
@@ -92,19 +95,12 @@ def configureLogging() -> None:
 
 
 def servePages(home: Area, port: int | None) -> int:
-    # loom.config parses loom.toml at import. Import loom.config inside the try of main(), so a malformed loom.toml
-    # prints one line and exits 2
-    from loom.config import CONFIG
-    from loom.web import server
-
-    if home not in CONFIG.areas:
-        raise ConfigError(f'--area {home!r} is not in loom.toml. Areas: {", ".join(CONFIG.areas)}')
-    return server.serveForever(home, port if port is not None else CONFIG.web.port)
+    if home not in config.CONFIG.areas:
+        raise ConfigError(f'--area {home!r} is not in loom.toml. Areas: {", ".join(config.CONFIG.areas)}')
+    return server.serveForever(home, port if port is not None else config.CONFIG.web.port)
 
 
 def printPlans() -> int:
-    from loom import config, recurring, scheduler
-
     now = datetime.now(UTC)
     for area in config.listOpenAreas():
         spawned = recurring.spawnDueCopies(area, now)
@@ -119,11 +115,8 @@ def printPlans() -> int:
 
 
 def reportProblems() -> int:
-    from loom import graph, store
-    from loom.config import CONFIG
-
     total = 0
-    for area in CONFIG.areas:
+    for area in config.CONFIG.areas:
         area_store = store.openStore(area)
         problems = graph.listIntegrityProblems(area_store.loadTasks(), area_store.loadGoals())
         for problem in problems:
