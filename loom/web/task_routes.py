@@ -1,4 +1,4 @@
-"""The POST routes that change tasks. The area is re-planned before each redirect."""
+"""Handle the POST routes that change the tasks or the task order of an area, or re-plan the area."""
 
 from __future__ import annotations
 
@@ -14,10 +14,9 @@ from loom.web.web_vocabulary import FormError, Request, Response
 
 
 def handleAddTask(request: Request) -> Response:
-    """Create a task under an optional parent and goal, then re-plan the area.
-
+    """
     Raises:
-        FormError: the title is missing, or a named parent does not exist.
+        FormError: the parent doesn't exist, or a field is absent or malformed.
     """
     area = request_fields.readArea(request)
     area_store = store.openStore(area)
@@ -52,37 +51,35 @@ def handleAddTask(request: Request) -> Response:
 
 
 def handleToggleOrder(request: Request) -> Response:
-    """Flip the area between deadline-first and shortest-first, then re-plan in that order."""
     area = request_fields.readArea(request)
     area_store = store.openStore(area)
     preferences = area_store.loadPreferences()
-    match preferences.order:
-        case TaskOrder.DEADLINE:
-            flipped = TaskOrder.SHORTEST
-        case TaskOrder.SHORTEST:
-            flipped = TaskOrder.DEADLINE
-
-    area_store.savePreferences(replace(preferences, order=flipped))
+    area_store.savePreferences(replace(preferences, order=_flipTaskOrder(preferences.order)))
     scheduler.runPlan(area, datetime.now(UTC))
     return responses.buildReturnRedirect(request, area)
 
 
+def _flipTaskOrder(order: TaskOrder) -> TaskOrder:
+    match order:
+        case TaskOrder.DEADLINE:
+            return TaskOrder.SHORTEST
+        case TaskOrder.SHORTEST:
+            return TaskOrder.DEADLINE
+
+
 def handleEditTask(request: Request) -> Response:
-    """Apply the edit form to one task, then re-plan the area."""
     return _handleTaskChange(request, lambda task: _applyTaskEditForm(request.form, task))
 
 
 def _handleTaskChange(request: Request, change: Callable[[Task], Task]) -> Response:
-    """Replace the route's task with change(task), save, re-plan the area, and redirect.
-
+    """
     Raises:
-        FormError: the task does not exist, or `change` raised it. Nothing is written.
+        FormError: the task doesn't exist, or `change` raised FormError.
     """
     area = request_fields.readArea(request)
     area_store = store.openStore(area)
     tasks = area_store.loadTasks()
     task = request_fields.findRecord(tasks, TaskId(request.match.group('id')), 'task')
-
     tasks[task.id] = change(task)
     area_store.saveTasks(tasks)
     scheduler.runPlan(area, datetime.now(UTC))
@@ -90,10 +87,9 @@ def _handleTaskChange(request: Request, change: Callable[[Task], Task]) -> Respo
 
 
 def _applyTaskEditForm(form: Mapping[str, str], task: Task) -> Task:
-    """Apply the task edit form. Moving into DONE stamps completed, and leaving DONE clears it.
-
+    """
     Raises:
-        FormError: a field is absent or malformed.
+        FormError: a field is absent or malformed, or the color isn't a palette preset.
     """
     status = request_fields.readFormEnum(form, 'status', Status)
     completed = task.completed
@@ -118,32 +114,22 @@ def _applyTaskEditForm(form: Mapping[str, str], task: Task) -> Task:
 
 
 def _readFormColor(form: Mapping[str, str], task: Task) -> str | None:
-    """Read the chosen palette preset name. The task's current name is valid even when retired.
-
-    Raises:
-        FormError: the name is not in the palette and not the task's current color.
-    """
     raw_color = form.get('color', '').strip()
     if not raw_color:
         return None
     if raw_color not in CONFIG.palette and raw_color != task.color:
         raise FormError(f'{raw_color!r} is not a palette preset (add it on the Settings page)')
-
     return raw_color
 
 
 def _readFormNotBefore(form: Mapping[str, str]) -> datetime | None:
-    """Read the edit form's not-before day and optional time as local wall-clock.
-
-    An empty day clears it, and an empty time means the start of that day.
-
+    """
     Raises:
-        FormError: the day or the time does not parse.
+        FormError: the day or the time is malformed.
     """
     day = request_fields.readFormOptionalDate(form, 'not_before_day')
     if day is None:
         return None
-
     time_of_day = (
         request_fields.readFormClock(form, 'not_before_time') if form.get('not_before_time', '').strip() else time(0)
     )
@@ -163,10 +149,9 @@ def handleToggleAuto(request: Request) -> Response:
 
 
 def handleSetEstimate(request: Request) -> Response:
-    """Change one task's estimate, then re-plan. An empty value clears the estimate.
-
+    """
     Raises:
-        FormError: the task does not exist or the minutes are not a positive number.
+        FormError: the task doesn't exist, or the minutes aren't a positive whole number.
     """
 
     def setEstimate(task: Task) -> Task:
@@ -179,7 +164,10 @@ def handleSetEstimate(request: Request) -> Response:
 
 
 def handleDeleteTask(request: Request) -> Response:
-    """Delete a leaf task and strip every dependency edge pointing at it."""
+    """
+    Raises:
+        FormError: the task doesn't exist, or the task has children.
+    """
     area = request_fields.readArea(request)
     area_store = store.openStore(area)
     tasks = area_store.loadTasks()

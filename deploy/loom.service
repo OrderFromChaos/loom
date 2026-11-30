@@ -1,5 +1,5 @@
-# Keep loom serving from login on at http://127.0.0.1:8321/ (lands on the work area).
-# The server also spawns due recurring copies every five minutes, page open or not.
+# Run `loom serve` from login on, at 127.0.0.1 on the [web] port of loom.toml. The due recurring copies are
+# spawned every `_HOUSEKEEPING_SECONDS` of loom/web/server.py, whether or not a page is open.
 #
 # Install once:      systemctl --user link "$PWD/deploy/loom.service"
 #                    systemctl --user enable --now loom
@@ -8,9 +8,8 @@
 #                    journalctl --user -u loom -f
 # Remove:            systemctl --user disable --now loom
 #
-# Saving settings in the UI restarts loom in place (exec), which systemd sees as the
-# same running service. A malformed loom.toml exits with status 2; that is not retried,
-# since restarting cannot fix it: correct the file, then restart.
+# A save on the settings page restarts loom with os.execv(). The PID stays the same. loom exits with `EXIT_BAD_SETUP`
+# on a malformed loom.toml, and RestartPreventExitStatus stops the retries. Correct the file, then restart.
 
 [Unit]
 Description=loom task planner (local web UI)
@@ -22,7 +21,7 @@ Environment=PYTHONUNBUFFERED=1
 Restart=on-failure
 RestartSec=5
 RestartPreventExitStatus=2
-# uv reports a child stopped by systemd's SIGTERM as 143 (128 + 15): a clean stop
+# uv exits with 128 plus the signal number when systemd stops loom with SIGTERM. Count that status as a clean stop
 SuccessExitStatus=143
 
 [Install]

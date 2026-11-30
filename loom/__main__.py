@@ -1,34 +1,35 @@
-"""Loom: goals, infinitely nested tasks, and an auto-scheduled calendar.
+"""Plan goals and nested tasks into an auto-scheduled calendar.
 
-Run from the project root, where loom.toml lives:
+Run loom from the project root. loom reads loom.toml from the current directory:
 
     $ uv run loom serve              # the web UI. / redirects to the work area
-    $ uv run loom serve --area demo  # / lands on the demo area instead
+    $ uv run loom serve --area demo  # / redirects to the demo area
     $ uv run loom serve --port 8322  # a second instance beside the always-on one
-    $ uv run loom plan               # re-plan every area and print each result
-    $ uv run loom check              # report integrity problems in the data files
+    $ uv run loom plan               # spawn owed recurring copies, re-plan each open area, and print each result
+    $ uv run loom check              # report integrity problems in the data files of each area
 
-deploy/loom.service runs `loom serve` as a systemd user service from login on. Its
-header has the install, restart and log commands.
+deploy/loom.service is a systemd user service that runs `loom serve` from login.
 
 Modules in reading order:
 
-    vocabulary  every shared type
+    vocabulary  the shared types
+    values      the type check of one value from loom.toml, a data file, or a form field
     config      loom.toml -> the frozen CONFIG singleton
-    live_config loom.toml as it is on disk now, and its in-place edits
+    live_config fresh reads and in-place edits of loom.toml
     store       reading and writing one area's data files
     graph       hierarchy walks, dependency blocking, integrity problems
-    timemap     weekly windows -> concrete free UTC slots
+    timemap     weekly windows -> free UTC slots
     scheduler   candidate selection and greedy placement
+    cadence     the dates of an anchored cadence, and checked cadences
     recurring   templates that stamp out real tasks on a cadence
-    triage      staleness and deadline pressure, derived at read time
-    coloring    category rules -> calendar color
+    triage      staleness and deadline pressure, computed on each call
+    coloring    task category or category rules -> calendar color
     web         the local web UI: server, routes, pages, geometry, static files
 
 Exit codes:
-    0  success, and for check, no problems found
-    1  check found problems, or a data file failed to parse
-    2  the command line or loom.toml was unusable
+    0  success, and check didn't find a problem
+    1  check found problems, or a data file can't be read or parsed
+    2  the command line or loom.toml is unusable
 """
 
 from __future__ import annotations
@@ -53,14 +54,9 @@ LOG = logging.getLogger('loom')
 
 
 def main() -> int:
-    """Dispatch one command.
-
-    Raises:
-        Nothing: config and data failures become messages and exit codes 2 and 1.
-    """
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('command', choices=[command.value for command in Command])
-    # loom.toml has the valid names, and it loads only inside the try below
+    # the area names are in loom.toml, and loom.toml is parsed inside the try below. So argparse doesn't check the name
     parser.add_argument('--area', default='work', help='the area that / redirects to')
     parser.add_argument(
         '--port',
@@ -96,14 +92,13 @@ def configureLogging() -> None:
 
 
 def servePages(home: Area, port: int | None) -> int:
-    # loom.config parses loom.toml at import. Import it inside the command, so a malformed
-    # config prints one line and exits 2
+    # loom.config parses loom.toml at import. Import loom.config inside the try of main(), so a malformed loom.toml
+    # prints one line and exits 2
     from loom.config import CONFIG
     from loom.web import server
 
     if home not in CONFIG.areas:
         raise ConfigError(f'--area {home!r} is not in loom.toml. Areas: {", ".join(CONFIG.areas)}')
-
     return server.serveForever(home, port if port is not None else CONFIG.web.port)
 
 
@@ -149,7 +144,7 @@ class Command(Enum):
 
 
 class FieldFormatter(logging.Formatter):
-    """Render the event name plus every extra field, so tallies reach the operator."""
+    """The standard formatter of logging discards the extra fields."""
 
     def format(self, record: logging.LogRecord) -> str:
         extra = {key: value for key, value in record.__dict__.items() if key not in _STANDARD_RECORD_KEYS}

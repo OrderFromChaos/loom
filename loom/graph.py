@@ -1,8 +1,7 @@
-"""Derive structure from the task graph: hierarchy walks, dependency blocking, integrity problems.
+"""Walk the task hierarchy, find the dependency-blocked tasks, and list integrity problems.
 
-Every walk is iterative, so a decomposition hundreds of levels deep cannot overflow the
-stack. A hand-edited file can have a parent cycle or a dangling reference. No walk loops
-on a cycle or fails on a dangling reference, and listIntegrityProblems returns both.
+A hand-edited file can have a parent cycle or a dangling reference. A walk doesn't loop on a cycle or fail on a dangling
+reference.
 """
 
 from __future__ import annotations
@@ -14,7 +13,6 @@ from loom.vocabulary import ChildIndex, Goal, GoalId, Status, Task, TaskId
 
 
 def collectSubtreeIds(root: TaskId, tasks: Mapping[TaskId, Task]) -> frozenset[TaskId]:
-    """Collect a task and every task beneath it, even through a parent cycle."""
     children = groupChildrenByParent(tasks)
     found: set[TaskId] = set()
     stack = [root]
@@ -29,14 +27,9 @@ def collectSubtreeIds(root: TaskId, tasks: Mapping[TaskId, Task]) -> frozenset[T
 
 
 def groupChildrenByParent(tasks: Mapping[TaskId, Task]) -> ChildIndex:
-    """Group tasks under their parent id. The None key groups the roots.
-
-    Siblings sort by (not stillOpen, created, id).
-    """
     grouped: dict[TaskId | None, list[Task]] = {}
     for task in tasks.values():
         grouped.setdefault(task.parent, []).append(task)
-
     return {
         parent: tuple(sorted(group, key=lambda task: (not stillOpen(task), task.created, task.id)))
         for parent, group in grouped.items()
@@ -44,13 +37,11 @@ def groupChildrenByParent(tasks: Mapping[TaskId, Task]) -> ChildIndex:
 
 
 def listStarvingGoals(goals: Mapping[GoalId, Goal], tasks: Mapping[TaskId, Task]) -> tuple[Goal, ...]:
-    """List the unfinished goals with no open task left, the prompt to decompose further."""
     fed = _collectOpenGoalIds(tasks)
     return tuple(goal for goal_id, goal in sorted(goals.items()) if goal_id not in fed and goal.completed is None)
 
 
 def listIntegrityProblems(tasks: Mapping[TaskId, Task], goals: Mapping[GoalId, Goal]) -> tuple[str, ...]:
-    """List human-readable problems: dangling references, parent cycles, and finished work above open work."""
     problems = []
     open_parent_ids = {task.parent for task in tasks.values() if stillOpen(task)}
     for task in sorted(tasks.values(), key=lambda task: task.id):
@@ -79,7 +70,6 @@ def listIntegrityProblems(tasks: Mapping[TaskId, Task], goals: Mapping[GoalId, G
 
 
 def _collectOpenGoalIds(tasks: Mapping[TaskId, Task]) -> frozenset[GoalId]:
-    """Collect the goals that have at least one open task, directly or through an ancestor."""
     goal_ids = set()
     for task in tasks.values():
         if not stillOpen(task):
@@ -87,7 +77,6 @@ def _collectOpenGoalIds(tasks: Mapping[TaskId, Task]) -> frozenset[GoalId]:
         goal_id = findEffectiveGoal(task, tasks)
         if goal_id is not None:
             goal_ids.add(goal_id)
-
     return frozenset(goal_ids)
 
 
@@ -110,7 +99,6 @@ def _collectCycleMembers(tasks: Mapping[TaskId, Task]) -> frozenset[TaskId]:
 
 
 def findEffectiveGoal(task: Task, tasks: Mapping[TaskId, Task]) -> GoalId | None:
-    """Find the goal set on this task, or on its nearest ancestor that has one."""
     current = task
     seen = {task.id}
     while current.goal is None and current.parent is not None:
@@ -124,7 +112,6 @@ def findEffectiveGoal(task: Task, tasks: Mapping[TaskId, Task]) -> GoalId | None
 
 
 def listAncestorIds(task_id: TaskId, tasks: Mapping[TaskId, Task]) -> tuple[TaskId, ...]:
-    """List the parent chain from the task upward, nearest first. The list ends before a repeated or dangling id."""
     chain: list[TaskId] = []
     seen = {task_id}
     current = tasks.get(task_id)
@@ -132,15 +119,10 @@ def listAncestorIds(task_id: TaskId, tasks: Mapping[TaskId, Task]) -> tuple[Task
         chain.append(current.parent)
         seen.add(current.parent)
         current = tasks.get(current.parent)
-
     return tuple(chain)
 
 
 def collectDependencyBlockedIds(tasks: Mapping[TaskId, Task]) -> frozenset[TaskId]:
-    """Collect the ids of tasks with a blocked_by target that exists and is not done.
-
-    A dangling target does not block, and listIntegrityProblems returns it.
-    """
     blocked = set()
     for task in tasks.values():
         for dependency_id in task.blocked_by:
@@ -148,17 +130,14 @@ def collectDependencyBlockedIds(tasks: Mapping[TaskId, Task]) -> frozenset[TaskI
             if dependency is not None and dependency.status is not Status.DONE:
                 blocked.add(task.id)
                 break
-
     return frozenset(blocked)
 
 
 def computeGoalSortKey(goal: Goal) -> tuple[bool, int, datetime, GoalId]:
-    """Display order: positioned goals first by position, then unpositioned by age."""
     return (goal.position is None, goal.position or 0, goal.created, goal.id)
 
 
 def notYetDoable(task: Task, now: datetime) -> bool:
-    """True while the task's not_before is still ahead."""
     return task.not_before is not None and task.not_before > now
 
 

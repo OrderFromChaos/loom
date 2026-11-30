@@ -1,8 +1,6 @@
-"""Time-derived readings over tasks, plans and events: staleness and deadline pressure.
+"""Compute the overdue tasks, the stale tasks, and the deadline entries.
 
-Each call recomputes its reading, and nothing is stored. Re-planning does not clear
-staleness, because the promised blocks are in plan_history.jsonl. A did event or an ack
-for the task clears it.
+runPlan() doesn't clear staleness, because plan_history.jsonl has the retired blocks.
 """
 
 from __future__ import annotations
@@ -26,7 +24,6 @@ from loom.vocabulary import (
 
 
 def collectOverdueTaskIds(tasks: Mapping[TaskId, Task], now: datetime) -> frozenset[TaskId]:
-    """Collect the open tasks whose deadline day has ended."""
     today = config.computeLocalDate(now)
     return frozenset(
         task.id
@@ -42,11 +39,6 @@ def collectStaleTaskIds(
     events: Iterable[LoggedEvent],
     now: datetime,
 ) -> frozenset[TaskId]:
-    """Collect the open tasks whose latest passed block, plus grace, has no touch at or after it.
-
-    A touch is a 'did' event for the task at its end time, an 'ack' for it, or the task's
-    completion timestamp.
-    """
     grace = timedelta(minutes=CONFIG.scheduler.stale_grace_minutes)
     plan_blocks = plan.blocks if plan is not None else ()
 
@@ -87,7 +79,6 @@ def listDeadlineEntries(
     plan: Plan | None,
     now: datetime,
 ) -> tuple[DeadlineEntry, ...]:
-    """List an entry for every open task with a deadline, sorted by (deadline, priority, id)."""
     today = config.computeLocalDate(now)
     blocked = graph.collectDependencyBlockedIds(tasks)
 

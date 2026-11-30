@@ -1,4 +1,4 @@
-"""Build the responses a route returns: a page, a redirect, an error page, or the restart page."""
+"""Build the `Response` values that the routes return."""
 
 from __future__ import annotations
 
@@ -17,12 +17,12 @@ def buildHtmlResponse(body: str) -> Response:
     return Response(status=HTTPStatus.OK, body=body, content_type=_HTML_CONTENT_TYPE, location=None)
 
 
-def buildRedirect(location: str) -> Response:
-    return Response(status=HTTPStatus.SEE_OTHER, body='', content_type=_HTML_CONTENT_TYPE, location=location)
-
-
 def buildReturnRedirect(request: Request, area: Area) -> Response:
     return buildRedirect(request_fields.readReturnTarget(request, area))
+
+
+def buildRedirect(location: str) -> Response:
+    return Response(status=HTTPStatus.SEE_OTHER, body='', content_type=_HTML_CONTENT_TYPE, location=location)
 
 
 def buildErrorPage(status: HTTPStatus, heading: str, message: str) -> Response:
@@ -38,13 +38,8 @@ def buildErrorPage(status: HTTPStatus, heading: str, message: str) -> Response:
 
 
 def buildRestartPage(target_path: str) -> Response:
-    """Build the page shown while the server re-executes itself. It loads the target once the server is back.
-
-    The server goes down right after sending the page, so a linked stylesheet would fail
-    to load and leave a bare white page. The style and script are inline. The script
-    polls until the server answers, and a blind refresh would land on the browser's white
-    error page. The meta refresh is in <noscript>, so it covers only a browser without
-    scripts.
+    """The server goes down right after `_dispatch()` sends the page, so a linked stylesheet would fail to load and
+    leave a bare white page. The style and the script are inline.
     """
     RESTART_STYLE = (
         'html,body{margin:0;background:#0d1117;color:#e6edf3;'

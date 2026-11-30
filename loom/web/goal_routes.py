@@ -1,4 +1,4 @@
-"""The POST routes that add, edit, reorder, finish and reopen goals."""
+"""Handle the POST routes that add, edit, reorder, finish, and reopen goals."""
 
 from __future__ import annotations
 
@@ -41,26 +41,24 @@ def handleEditGoal(request: Request) -> Response:
 
 
 def _handleGoalChange(request: Request, change: Callable[[Goal], Goal]) -> Response:
-    """Replace the route's goal with change(goal), save, and redirect.
-
+    """
     Raises:
-        FormError: the goal does not exist, or `change` raised it. Nothing is written.
+        FormError: the goal doesn't exist, or `change` raised FormError.
     """
     area = request_fields.readArea(request)
     area_store = store.openStore(area)
     goals = area_store.loadGoals()
     goal = request_fields.findRecord(goals, GoalId(request.match.group('id')), 'goal')
-
     goals[goal.id] = change(goal)
     area_store.saveGoals(goals)
     return responses.buildReturnRedirect(request, area)
 
 
 def handleMoveGoal(request: Request) -> Response:
-    """Swap the goal one step up or down in the display order, renumbering every goal.
+    """Swap the goal of the route with the next unfinished goal up or down in the display order.
 
     Raises:
-        FormError: the goal does not exist, is finished, or the direction is malformed.
+        FormError: the goal doesn't exist or is finished, or the direction is absent or malformed.
     """
     area = request_fields.readArea(request)
     area_store = store.openStore(area)

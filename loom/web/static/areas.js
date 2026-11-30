@@ -1,6 +1,4 @@
-// Drag an area in the switcher to reorder it. Items move live while dragging; on drop
-// the new order posts as a plain form, so it round-trips like every other edit and is
-// written to loom.toml. A hidden or finished area shown leftmost has no handle.
+// A hidden or finished area that is being viewed doesn't have data-area-name, so the area can't be dragged.
 
 (function () {
   'use strict';

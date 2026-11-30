@@ -1,6 +1,6 @@
-"""Property tests for the calendar block geometry.
+"""Property tests for `computeBlockBoxes()`, the calendar block geometry.
 
-Run from the project root, where loom.toml lives:
+Run from the project root:
 
     $ uv run pytest tests/test_geometry.py
 """
@@ -26,7 +26,6 @@ def _buildSpanStrategy() -> st.SearchStrategy[_SpanList]:
 
 @given(spans=_buildSpanStrategy())
 def testBoxesStayInsideTheWindowAndColumns(spans: _SpanList) -> None:
-    """Every visible box sits in [0, 100] percent and inside its column count."""
     boxes = block_geometry.computeBlockBoxes(spans, _DAY_START, _DAY_END)
 
     assert len(boxes) == len(spans)
@@ -45,7 +44,6 @@ def testBoxesStayInsideTheWindowAndColumns(spans: _SpanList) -> None:
 @given(spans=_buildSpanStrategy())
 def testOverlappingSpansNeverShareAColumn(spans: _SpanList) -> None:
     boxes = block_geometry.computeBlockBoxes(spans, _DAY_START, _DAY_END)
-
     visible = [(span, box) for span, box in zip(spans, boxes, strict=True) if box is not None]
     for first_index, (first_span, first_box) in enumerate(visible):
         for second_span, second_box in visible[first_index + 1 :]:
@@ -57,5 +55,5 @@ def testOverlappingSpansNeverShareAColumn(spans: _SpanList) -> None:
 ### vocabulary #########################################################################
 
 
-# a span is (start_minute, end_minute)
+# spans are in minutes since local midnight
 _SpanList = list[tuple[int, int]]

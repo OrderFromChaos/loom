@@ -1,8 +1,4 @@
-"""The GET routes: the pages of an area, the home redirect, and the static files.
-
-Each page route reads the area's data files again. The calendar, tasks, deadlines and
-recurring routes first spawn the recurring copies that are due.
-"""
+"""Handle the GET routes of the pages of an area, the home redirect, and the static files."""
 
 from __future__ import annotations
 
@@ -45,15 +41,14 @@ def handleStatic(request: Request) -> Response:
     content_type = _STATIC_FILES.get(file_name)
     if content_type is None:
         return responses.buildErrorPage(HTTPStatus.NOT_FOUND, 'Not found', f'{file_name} is not a static file here')
-
     body = (_STATIC_DIR / file_name).read_bytes()
     return Response(status=HTTPStatus.OK, body=body, content_type=content_type, location=None)
 
 
 def handleCalendarPage(request: Request) -> Response:
-    """Render the week view from freshly loaded files.
-
+    """
     Raises:
+        FormError: `?week=` isn't a YYYY-MM-DD date.
         StoreError: a data file of this area is unreadable or malformed.
     """
     area = request_fields.readArea(request)
@@ -77,7 +72,6 @@ def handleCalendarPage(request: Request) -> Response:
 
 
 def refreshArea(area: Area, now: datetime) -> None:
-    """Spawn due recurring copies, and re-plan when any appeared."""
     if recurring.spawnDueCopies(area, now):
         scheduler.runPlan(area, now)
 
@@ -90,13 +84,11 @@ def _computeWeekMonday(raw_week: str | None, now: datetime) -> date:
             raise FormError(f'{raw_week!r} is not a YYYY-MM-DD date') from exc
     else:
         anchor = config.computeLocalDate(now)
-
     return anchor - timedelta(days=anchor.weekday())
 
 
 def handleTasksPage(request: Request) -> Response:
-    """Render the goal tree and Auto group, with the saved plan's at-risk set.
-
+    """
     Raises:
         StoreError: a data file of this area is unreadable or malformed.
     """
@@ -137,7 +129,6 @@ def handleDeadlinesPage(request: Request) -> Response:
 def handleAchievementsPage(request: Request) -> Response:
     area = request_fields.readArea(request)
     area_store = store.openStore(area)
-
     body = achievements_page.renderAchievementsPage(area, tasks=area_store.loadTasks(), goals=area_store.loadGoals())
     return responses.buildHtmlResponse(body)
 

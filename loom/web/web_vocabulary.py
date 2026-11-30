@@ -1,4 +1,4 @@
-"""Types shared between the web modules."""
+"""Define the types of `loom.web`."""
 
 from __future__ import annotations
 
@@ -24,8 +24,8 @@ class View(Enum):
 class BlockBox:
     top_percent: float
     height_percent: float
-    column: int  # 0-based sub-column within its overlap group
-    columns: int  # sub-column count of the overlap group
+    column: int  # the box is in this sub-column of the overlap group
+    columns: int  # the lane is split into this many sub-columns for the overlap group
 
 
 class MoveDirection(Enum):
@@ -41,7 +41,7 @@ class MoveDirection(Enum):
 
 
 class FormError(RuntimeError):
-    """A submitted form field is absent or malformed."""
+    """A form or query value is absent or malformed, or the request conflicts with the data."""
 
 
 @dataclass(frozen=True)
@@ -49,7 +49,7 @@ class Request:
     match: re.Match[str]
     query: Mapping[str, str]
     form: Mapping[str, str]
-    home_area: Area  # where GET / redirects, from the command line
+    home_area: Area  # this area is the `--area` of `loom serve`
 
 
 @dataclass(frozen=True)
@@ -58,7 +58,7 @@ class Response:
     body: str | bytes
     content_type: str
     location: str | None
-    restart: bool = False  # after sending: exec a fresh server so CONFIG reloads
+    restart: bool = False  # when True, the server re-executes itself after the response is sent
 
 
 RouteHandler = Callable[[Request], Response]

@@ -1,4 +1,4 @@
-"""The POST routes that append to events.jsonl or rewrite it: a logged 'did', an edit or delete of one, and an ack."""
+"""Handle the POST routes of logged events."""
 
 from __future__ import annotations
 
@@ -34,10 +34,9 @@ def handleAckTask(request: Request) -> Response:
 
 
 def handleLogEvent(request: Request) -> Response:
-    """Append a 'did' event from local day + times, optionally attributed to a task.
-
+    """
     Raises:
-        FormError: a time field is malformed, or the named task does not exist.
+        FormError: a field is absent or malformed, the end isn't after the start, or the task doesn't exist.
     """
     area = request_fields.readArea(request)
     area_store = store.openStore(area)
@@ -64,10 +63,10 @@ def handleLogEvent(request: Request) -> Response:
 
 
 def _readFormInterval(form: Mapping[str, str]) -> tuple[datetime, datetime]:
-    """Read the form's local day and HH:MM pair as aware UTC (start, end).
+    """Read the start and the end of the form as a (start, end) pair in UTC.
 
     Raises:
-        FormError: a field is absent or malformed, or the end is not after the start.
+        FormError: a field is absent or malformed, or the end isn't after the start.
     """
     day = request_fields.readFormDate(form, 'day')
     start_clock = request_fields.readFormClock(form, 'start')
@@ -105,7 +104,6 @@ def _findLoggedEvent(request: Request, events: tuple[LoggedEvent, ...]) -> Logge
     event = next((event for event in events if event.id == event_id), None)
     if event is None:
         raise FormError(f'logged event {event_id} does not exist')
-
     return event
 
 
@@ -114,6 +112,5 @@ def handleDeleteLoggedEvent(request: Request) -> Response:
     area_store = store.openStore(area)
     events = area_store.loadEvents()
     event = _findLoggedEvent(request, events)
-
     area_store.rewriteEvents(tuple(kept for kept in events if kept.id != event.id))
     return responses.buildReturnRedirect(request, area)

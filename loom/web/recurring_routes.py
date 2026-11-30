@@ -1,4 +1,4 @@
-"""The POST routes that edit recurring templates and their steps, or correct a template's clock."""
+"""Handle the POST routes that edit the recurring templates and their steps, or correct the clock of a template."""
 
 from __future__ import annotations
 
@@ -26,10 +26,9 @@ from loom.web.web_vocabulary import FormError, Request, Response
 
 
 def handleAddTemplate(request: Request) -> Response:
-    """Create a recurring template from the add form.
-
+    """
     Raises:
-        FormError: the title or cadence is missing or malformed.
+        FormError: a field is absent or malformed, or the form has zero or several cadences filled in.
     """
     area = request_fields.readArea(request)
     area_store = store.openStore(area)
@@ -56,10 +55,9 @@ def handleAddTemplate(request: Request) -> Response:
 
 
 def _applyTemplateForm(form: Mapping[str, str], template: RecurringTask) -> RecurringTask:
-    """Apply the add or edit form to a template. A form with no priority leaves the template's as it is.
-
+    """
     Raises:
-        FormError: the cadence, title or another field is missing or malformed.
+        FormError: a field is absent or malformed, or the form has zero or several cadences filled in.
     """
     form_cadence = _readFormCadence(form)
     return replace(
@@ -71,16 +69,16 @@ def _applyTemplateForm(form: Mapping[str, str], template: RecurringTask) -> Recu
         priority=request_fields.readFormEnum(form, 'priority', Priority) if 'priority' in form else template.priority,
         goal=_readFormOptionalGoal(form),
         cadence=form_cadence,
-        deadline_after_days=_readFormOptionalDayCount(form, 'deadline_after_days'),
+        deadline_after_days=request_fields.readFormOptionalWholeNumber(form, 'deadline_after_days'),
         wait_for_completion='wait_for_completion' in form,
     )
 
 
 def _readFormCadence(form: Mapping[str, str]) -> Cadence:
-    """Read the template's cadence: weekdays, every N days, a day of the month, or a date of the year.
-
+    """
     Raises:
-        FormError: no cadence is filled in, more than one is, or the date is out of range.
+        FormError: the form has zero or several cadences filled in, a date lacks the month or the day, or a number is
+            malformed or out of range.
     """
     days = frozenset(index for index, name in enumerate(DAY_NAMES) if f'day_{name.lower()}' in form)
     every_days = request_fields.readFormOptionalPositiveInt(form, 'every_days')
@@ -110,44 +108,30 @@ def _readFormOptionalGoal(form: Mapping[str, str]) -> GoalId | None:
     return GoalId(raw_goal) if raw_goal else None
 
 
-def _readFormOptionalDayCount(form: Mapping[str, str], key: str) -> int | None:
-    """Read a day count. A blank field is None, and zero days is valid (due the same day)."""
-    raw_count = form.get(key, '').strip()
-    if not raw_count:
-        return None
-    # isdigit() admits non-ASCII digits such as '²'. Check isascii() too
-    if not (raw_count.isascii() and raw_count.isdigit()):
-        raise FormError(f'{key} must be a whole number of days')
-
-    return int(raw_count)
-
-
 def handleEditTemplate(request: Request) -> Response:
-    """Apply the edit form to one template.
-
-    Raises:
-        FormError: the template does not exist, or a field is malformed.
-    """
     return _handleTemplateChange(request, lambda template: _applyTemplateForm(request.form, template))
 
 
 def _handleTemplateChange(request: Request, change: Callable[[RecurringTask], RecurringTask]) -> Response:
-    """Replace the route's template with change(template), save, and redirect.
-
+    """
     Raises:
-        FormError: the template does not exist, or `change` raised it. Nothing is written.
+        FormError: the template doesn't exist, or `change` raised FormError.
     """
     area = request_fields.readArea(request)
     area_store = store.openStore(area)
     templates = area_store.loadTemplates()
     template = request_fields.findRecord(templates, RecurringId(request.match.group('id')), 'recurring template')
-
     templates[template.id] = change(template)
     area_store.saveTemplates(templates)
     return responses.buildReturnRedirect(request, area)
 
 
 def handleDeleteTemplate(request: Request) -> Response:
+    """The tasks that the template spawned stay in tasks.json.
+
+    Raises:
+        FormError: the template doesn't exist.
+    """
     area = request_fields.readArea(request)
     area_store = store.openStore(area)
     templates = area_store.loadTemplates()
@@ -162,11 +146,9 @@ def handleDeleteTemplate(request: Request) -> Response:
 
 
 def handlePullAhead(request: Request) -> Response:
-    """Spawn a copy now and restart the template's clock from now, then re-plan.
-
+    """
     Raises:
-        FormError: the template does not exist, or it waits for completion and a copy
-            is already open. Nothing is written.
+        FormError: the template doesn't exist, or the template waits for completion and has an open copy.
     """
     area = request_fields.readArea(request)
     area_store = store.openStore(area)
@@ -185,11 +167,6 @@ def handlePullAhead(request: Request) -> Response:
 
 
 def handleDelayToNow(request: Request) -> Response:
-    """Merge the template's open copies into one dated today, restart its clock, re-plan.
-
-    Raises:
-        FormError: the template does not exist. Nothing is written.
-    """
     area = request_fields.readArea(request)
     template_id = RecurringId(request.match.group('id'))
     now = datetime.now(UTC)
@@ -203,11 +180,10 @@ def handleDelayToNow(request: Request) -> Response:
 
 
 def handleSetNextDue(request: Request) -> Response:
-    """Hand-set an interval template's next occurrence. The rhythm continues from that day.
-
+    """
     Raises:
-        FormError: the template does not exist, runs on anchor days, or the date does not
-            parse. Nothing is written.
+        FormError: the template doesn't exist, the cadence isn't an `IntervalCadence`, or the date is absent or
+            malformed.
     """
 
     def setNextDue(template: RecurringTask) -> RecurringTask:
@@ -219,10 +195,10 @@ def handleSetNextDue(request: Request) -> Response:
 
 
 def handleAddStep(request: Request) -> Response:
-    """Add a step under a template, or under one of that template's steps.
-
+    """
     Raises:
-        FormError: the template or parent step does not exist, or a field is malformed.
+        FormError: the template doesn't exist, the parent isn't a step of the template, or a field is absent or
+            malformed.
     """
     area = request_fields.readArea(request)
     area_store = store.openStore(area)
@@ -253,10 +229,10 @@ def handleAddStep(request: Request) -> Response:
 
 
 def handleEditStep(request: Request) -> Response:
-    """Apply a step's edit form. Copies already spawned are left as they are.
+    """The copies spawned before the edit aren't changed.
 
     Raises:
-        FormError: the step does not exist, or a field is malformed.
+        FormError: the step doesn't exist, or a field is absent or malformed.
     """
     area = request_fields.readArea(request)
     area_store = store.openStore(area)
@@ -274,10 +250,9 @@ def handleEditStep(request: Request) -> Response:
 
 
 def handleDeleteStep(request: Request) -> Response:
-    """Delete a step and every step beneath it.
-
+    """
     Raises:
-        FormError: the step does not exist.
+        FormError: the step doesn't exist.
     """
     area = request_fields.readArea(request)
     area_store = store.openStore(area)

@@ -1,8 +1,4 @@
-"""Render the achievements page: completed tasks grouped by day, newest day first.
-
-Each day has its count. Within a day, tasks are in completion order, so a day reads as
-it went. Days and times are local wall-clock.
-"""
+"""Render the achievements page."""
 
 from __future__ import annotations
 
@@ -22,7 +18,6 @@ def renderAchievementsPage(
     tasks: Mapping[TaskId, Task],
     goals: Mapping[GoalId, Goal],
 ) -> str:
-    """Render the achievements page: one section per day with a completion counter."""
     by_day: dict[date, list[Task]] = {}
     for task in tasks.values():
         if task.status is Status.DONE and task.completed is not None:
@@ -49,7 +44,6 @@ def _renderAchievementRow(
     goals: Mapping[GoalId, Goal],
     tasks: Mapping[TaskId, Task],
 ) -> str:
-    """Render one completed task: time, color dot, title link, and its goal when it has one."""
     finished_at = task.completed.astimezone(CONFIG.timezone).strftime('%H:%M') if task.completed else ''
     goal_id = graph.findEffectiveGoal(task, tasks)
     goal = goals.get(goal_id) if goal_id is not None else None

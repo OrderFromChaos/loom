@@ -1,10 +1,4 @@
-"""Expand configured weekly windows into concrete free slots for the scheduler.
-
-Windows are wall-clock in the configured timezone, so a 09:00 start stays 09:00 through
-a DST change and a day at a transition is 23 or 25 hours long. Slots come back in UTC,
-sorted, starting no earlier than `now` rounded up to five minutes, with every fixed
-event subtracted.
-"""
+"""Expand the weekly windows of an area into free UTC slots."""
 
 from __future__ import annotations
 
@@ -21,10 +15,9 @@ def computeFreeSlots(
     now: datetime,
     horizon_days: int,
 ) -> tuple[Slot, ...]:
-    """Compute the free UTC intervals of one area over [now, now + horizon_days].
-
+    """
     Returns:
-        Slots sorted by start, never overlapping, never before `now` rounded up.
+        Two slots overlap when two windows of the area overlap.
     """
     timezone = CONFIG.timezone
     first_day = now.astimezone(timezone).date()
@@ -52,7 +45,6 @@ def _ceilToStep(moment: datetime) -> datetime:
     floored = moment.replace(minute=moment.minute - moment.minute % STEP_MINUTES, second=0, microsecond=0)
     if floored < moment:
         floored += timedelta(minutes=STEP_MINUTES)
-
     return floored
 
 
@@ -75,11 +67,9 @@ def _subtractFixedEvents(slots: Iterable[Slot], fixed: Iterable[FixedEvent]) -> 
 def _subtractInterval(piece: Slot, busy_start: datetime, busy_end: datetime) -> tuple[Slot, ...]:
     if busy_end <= piece.start or busy_start >= piece.end:
         return (piece,)
-
     remaining = []
     if busy_start > piece.start:
         remaining.append(Slot(start=piece.start, end=busy_start))
     if busy_end < piece.end:
         remaining.append(Slot(start=busy_end, end=piece.end))
-
     return tuple(remaining)
