@@ -100,7 +100,7 @@ def _dispatch(handler: _Handler, method: HTTPMethod) -> None:
             except InvalidSettingError as exc:
                 response = responses.buildErrorPage(HTTPStatus.BAD_REQUEST, 'That setting was rejected', str(exc))
             except ConfigError as exc:
-                heading = 'loom.toml did not parse'
+                heading = f'{config.CONFIG_PATH} did not parse'
                 response = responses.buildErrorPage(HTTPStatus.INTERNAL_SERVER_ERROR, heading, str(exc))
             except StoreConflictError as exc:
                 message = f'{exc}. Go back, refresh, and retry.'

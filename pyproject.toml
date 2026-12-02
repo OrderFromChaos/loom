@@ -4,7 +4,7 @@ version = '0.1.0'
 description = 'Personal task planner: goals, infinite drilldown, auto-scheduled calendar.'
 requires-python = '>=3.11'
 dependencies = [
-    'tomlkit>=0.12',   # comment-preserving loom.toml edits from the settings page
+    'tomlkit>=0.12',   # comment-preserving loom.local.toml edits from the settings page
 ]
 
 [project.scripts]

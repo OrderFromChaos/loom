@@ -1,4 +1,4 @@
-# Run `loom serve` from login on, at 127.0.0.1 on the [web] port of loom.toml. The due recurring copies are
+# Run `loom serve` from login on, at 127.0.0.1 on the [web] port of loom.local.toml. The due recurring copies are
 # spawned every `_HOUSEKEEPING_SECONDS` of loom/web/server.py, whether or not a page is open. An area with
 # `auto_spawn = false` doesn't get the copies.
 #
@@ -10,7 +10,7 @@
 # Remove:            systemctl --user disable --now loom
 #
 # A save on the settings page restarts loom with os.execv(). The PID stays the same. loom exits with `EXIT_BAD_SETUP`
-# on a malformed loom.toml, and RestartPreventExitStatus stops the retries. Correct the file, then restart.
+# on a malformed loom.local.toml, and RestartPreventExitStatus stops the retries. Correct the file, then restart.
 
 [Unit]
 Description=loom task planner (local web UI)

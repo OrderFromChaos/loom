@@ -42,7 +42,7 @@ color = "#8957e5"
 
 @pytest.fixture(name='server_port')
 def startScratchServer(tmp_path: Path) -> Iterator[int]:
-    (tmp_path / 'loom.toml').write_text(_DEMO_ONLY, encoding='utf-8')
+    (tmp_path / 'loom.local.toml').write_text(_DEMO_ONLY, encoding='utf-8')
     with socket.socket() as probe:
         probe.bind(('127.0.0.1', 0))
         port = probe.getsockname()[1]

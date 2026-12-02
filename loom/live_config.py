@@ -1,4 +1,4 @@
-"""Read loom.toml from disk on each call, and edit loom.toml in place.
+"""Read loom.local.toml from disk on each call, and edit loom.local.toml in place.
 
 tomlkit writes the comments and the formatting of the unchanged parts of the file back as they were.
 """
@@ -23,12 +23,12 @@ _DEFAULT_AREA_WINDOWS = ('Mon-Sun 09:00-21:00',)
 def saveAreaFinished(area: Area, finished: date | None) -> None:
     """
     Raises:
-        InvalidSettingError: the area isn't in loom.toml, or the area is the last open area.
+        InvalidSettingError: the area isn't in loom.local.toml, or the area is the last open area.
     """
     document = _readConfigDocument()
     tables = document['areas']
     if area not in tables:
-        raise InvalidSettingError(f'the area {area!r} is not in loom.toml')
+        raise InvalidSettingError(f'the area {area!r} is not in loom.local.toml')
 
     if finished is None:
         if 'finished' in tables[area]:
@@ -54,7 +54,7 @@ def readSwitcherOrder() -> dict[Area, int]:
             if 'order' in area_table:
                 order[Area(area_name)] = values.enforcePositiveInt(area_table['order'], f'[areas.{area_name}] order')
     except ValueError as exc:
-        raise ConfigError(f'loom.toml: {exc}') from exc
+        raise ConfigError(f'{config.CONFIG_PATH}: {exc}') from exc
 
     return order
 
@@ -62,7 +62,7 @@ def readSwitcherOrder() -> dict[Area, int]:
 def saveAreaOrder(areas: Sequence[Area]) -> None:
     """
     Raises:
-        InvalidSettingError: an area isn't in loom.toml, is hidden, or appears twice.
+        InvalidSettingError: an area isn't in loom.local.toml, is hidden, or appears twice.
     """
     if len(set(areas)) != len(areas):
         raise InvalidSettingError('an area appears twice in the new order')
@@ -71,7 +71,7 @@ def saveAreaOrder(areas: Sequence[Area]) -> None:
     tables = document['areas']
     for area in areas:
         if area not in tables:
-            raise InvalidSettingError(f'the area {area!r} is not in loom.toml')
+            raise InvalidSettingError(f'the area {area!r} is not in loom.local.toml')
         if tables[area].get('hidden') is True:
             raise InvalidSettingError(f'{area!r} is hidden. Hidden areas have no place in the switcher')
 
@@ -118,7 +118,7 @@ def readAreaWindowLines(area: Area) -> tuple[str, ...]:
         area_table = values.enforceTable(areas.get(area), f'[areas.{area}]')
         return values.enforceStringList(area_table.get('windows'), f'[areas.{area}] windows')
     except ValueError as exc:
-        raise ConfigError(f'loom.toml: {exc}') from exc
+        raise ConfigError(f'{config.CONFIG_PATH}: {exc}') from exc
 
 
 def saveAreaWindows(area: Area, window_lines: Sequence[str]) -> None:
@@ -157,7 +157,7 @@ def savePalette(entries: Sequence[tuple[str, str]]) -> None:
     Raises:
         InvalidSettingError: a name is empty or repeated, a color isn't "#rrggbb", or the category of a [categories]
             rule isn't a name in `entries`.
-        ConfigError: [categories] in loom.toml is malformed.
+        ConfigError: [categories] in loom.local.toml is malformed.
     """
     seen = set()
     for name, raw_color in entries:
@@ -186,7 +186,7 @@ def saveCategoryRules(entries: Sequence[tuple[str, str]]) -> None:
     """
     Raises:
         InvalidSettingError: a pattern is empty, repeated, or doesn't compile, or a category isn't a palette name.
-        ConfigError: [palette] in loom.toml is malformed.
+        ConfigError: [palette] in loom.local.toml is malformed.
     """
     palette_names = {name for name, _ in readPaletteEntries()}
     seen = set()
@@ -246,7 +246,7 @@ def _readStringTable(table_name: str) -> tuple[tuple[str, str], ...]:
     try:
         return tuple(values.enforceStringTable(raw.get(table_name, {}), f'[{table_name}]').items())
     except ValueError as exc:
-        raise ConfigError(f'loom.toml: {exc}') from exc
+        raise ConfigError(f'{config.CONFIG_PATH}: {exc}') from exc
 
 
 def _writeStringTable(table_name: str, entries: Sequence[tuple[str, str]]) -> None:

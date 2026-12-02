@@ -1,5 +1,5 @@
-# loom reads loom.toml at startup and exits on a malformed entry. loom keeps the file's comments on a save from the
-# settings page. Copy this file to loom.toml, which git ignores, and add your areas.
+# loom reads loom.local.toml at startup and exits on a malformed entry. loom keeps the file's comments on a save from
+# the settings page. Copy this file to loom.local.toml, which git ignores, and add your areas.
 
 timezone = "America/Los_Angeles"
 data_root = "data"

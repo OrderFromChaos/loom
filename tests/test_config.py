@@ -46,7 +46,7 @@ color = "#e3b341"
 
 @pytest.fixture(name='scratch_config')
 def writeScratchConfig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    path = tmp_path / 'loom.toml'
+    path = tmp_path / 'loom.local.toml'
     path.write_text(_TWO_AREAS, encoding='utf-8')
     monkeypatch.setattr(config, 'CONFIG_PATH', path)
     return path
@@ -88,6 +88,12 @@ def testHiddenParsesAndMustBeABool(scratch_config: Path) -> None:
     scratch_config.write_text(_TWO_AREAS.replace('color = "#e3b341"', 'color = "#e3b341"\nhidden = "yes"'))
     with pytest.raises(ConfigError, match='hidden'):
         config.parseConfig(scratch_config)
+
+
+def testAMissingConfigBesideALegacyLoomTomlAsksForTheRename(tmp_path: Path) -> None:
+    (tmp_path / 'loom.toml').write_text(_TWO_AREAS, encoding='utf-8')
+    with pytest.raises(ConfigError, match='Rename .*loom.toml to .*loom.local.toml'):
+        config.parseConfig(tmp_path / 'loom.local.toml')
 
 
 def testAutoSpawnDefaultsToTrueAndMustBeABool(scratch_config: Path) -> None:

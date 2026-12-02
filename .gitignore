@@ -11,5 +11,6 @@ __pycache__/
 data/*
 !data/demo/
 
-# per-user config; loom.example.toml is the tracked template
+# per-user config. loom.example.toml is the tracked template, and loom.toml is the old name of loom.local.toml
+loom.local.toml
 loom.toml

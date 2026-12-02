@@ -1,6 +1,6 @@
 """Plan goals and nested tasks into an auto-scheduled calendar.
 
-Run loom from the project root. loom reads loom.toml from the current directory:
+Run loom from the project root. loom reads loom.local.toml from the current directory:
 
     $ uv run loom serve              # the web UI. / redirects to the work area
     $ uv run loom serve --area demo  # / redirects to the demo area
@@ -14,9 +14,9 @@ deploy/loom.service is a systemd user service that runs `loom serve` from login.
 Modules in reading order:
 
     vocabulary  the shared types
-    values      the type check of one value from loom.toml, a data file, or a form field
-    config      loom.toml -> the frozen CONFIG singleton
-    live_config fresh reads and in-place edits of loom.toml
+    values      the type check of one value from loom.local.toml, a data file, or a form field
+    config      loom.local.toml -> the frozen CONFIG singleton
+    live_config fresh reads and in-place edits of loom.local.toml
     store       reading and writing one area's data files
     graph       hierarchy walks, dependency blocking, integrity problems
     timemap     weekly windows -> free UTC slots
@@ -30,7 +30,7 @@ Modules in reading order:
 Exit codes:
     0  success, and check didn't find a problem
     1  check found problems, or a data file can't be read or parsed
-    2  the command line or loom.toml is unusable
+    2  the command line or loom.local.toml is unusable
 """
 
 from __future__ import annotations
@@ -59,13 +59,14 @@ LOG = logging.getLogger('loom')
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('command', choices=[command.value for command in Command])
-    # the area names are in loom.toml, and loom.toml is parsed inside the try below. So argparse doesn't check the name
+    # the area names are in loom.local.toml, and loom.local.toml is parsed inside the try below. So argparse doesn't
+    # check the name
     parser.add_argument('--area', default='work', help='the area that / redirects to')
     parser.add_argument(
         '--port',
         type=int,
         default=None,
-        help='the port to listen on (default: [web] port in loom.toml)',
+        help='the port to listen on (default: [web] port in loom.local.toml)',
     )
     args = parser.parse_args()
     configureLogging()
@@ -97,7 +98,7 @@ def configureLogging() -> None:
 
 def servePages(home: Area, port: int | None) -> int:
     if home not in config.CONFIG.areas:
-        raise ConfigError(f'--area {home!r} is not in loom.toml. Areas: {", ".join(config.CONFIG.areas)}')
+        raise ConfigError(f'--area {home!r} is not in loom.local.toml. Areas: {", ".join(config.CONFIG.areas)}')
     return server.serveForever(home, port if port is not None else config.CONFIG.web.port)
 
 

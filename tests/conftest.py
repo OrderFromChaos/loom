@@ -1,4 +1,4 @@
-"""Load loom.example.toml as the config of every test, so a test doesn't read the loom.toml in the working directory."""
+"""Load loom.example.toml as the test config, so a test doesn't read loom.local.toml in the working directory."""
 
 from __future__ import annotations
 

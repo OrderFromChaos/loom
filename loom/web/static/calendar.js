@@ -9,7 +9,7 @@
   const dayEnd = parseInt(week.dataset.dayEnd, 10);
   const SNAP = 5;
 
-  // scroll the grid to the scroll_start time of loom.toml
+  // scroll the grid to the scroll_start time of loom.local.toml
   const scrollBox = document.querySelector('.week-scroll');
   const scrollStart = parseInt(week.dataset.scrollStart, 10);
   const firstBody = document.querySelector('.day-body');

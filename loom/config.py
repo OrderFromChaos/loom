@@ -1,4 +1,4 @@
-"""Parse loom.toml into the frozen CONFIG singleton.
+"""Parse loom.local.toml into the frozen CONFIG singleton.
 
 An area window is one day or an inclusive range of days, then a time range:
 
@@ -32,7 +32,7 @@ from loom.vocabulary import (
 )
 
 
-CONFIG_PATH = Path('loom.toml')
+CONFIG_PATH = Path('loom.local.toml')
 
 CONFIG: Config
 
@@ -65,11 +65,18 @@ def parseConfig(config_path: Path) -> Config:
             categories=_parseCategories(raw.get('categories', {}), palette),
         )
     except ValueError as exc:
-        raise ConfigError(f'loom.toml: {exc}') from exc
+        raise ConfigError(f'{config_path}: {exc}') from exc
 
 
 def readConfigTable(config_path: Path) -> dict[str, object]:
     if not config_path.is_file():
+        LEGACY_CONFIG_NAME = 'loom.toml'
+        legacy_path = config_path.with_name(LEGACY_CONFIG_NAME)
+        if legacy_path.is_file():
+            raise ConfigError(
+                f'{config_path} not found. Rename {legacy_path} to {config_path}. Old commits of loom track '
+                f'{LEGACY_CONFIG_NAME}, so git can overwrite or delete {legacy_path} on a checkout of an old commit',
+            )
         raise ConfigError(f'{config_path} not found (run from the project root)')
     try:
         with config_path.open('rb') as handle:
