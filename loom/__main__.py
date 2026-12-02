@@ -5,7 +5,8 @@ Run loom from the project root. loom reads loom.toml from the current directory:
     $ uv run loom serve              # the web UI. / redirects to the work area
     $ uv run loom serve --area demo  # / redirects to the demo area
     $ uv run loom serve --port 8322  # a second instance beside the always-on one
-    $ uv run loom plan               # spawn owed recurring copies, re-plan each open area, and print each result
+    $ uv run loom plan               # spawn owed recurring copies in each area without `auto_spawn = false`,
+                                     # re-plan each open area, and print each result
     $ uv run loom check              # report integrity problems in the data files of each area
 
 deploy/loom.service is a systemd user service that runs `loom serve` from login.
@@ -103,7 +104,7 @@ def servePages(home: Area, port: int | None) -> int:
 def printPlans() -> int:
     now = datetime.now(UTC)
     for area in config.listOpenAreas():
-        spawned = recurring.spawnDueCopies(area, now)
+        spawned = recurring.spawnDueCopies(area, now) if config.CONFIG.areas[area].auto_spawn else 0
         if spawned:
             print(f'{area}: {spawned} recurring task(s) spawned')
         plan = scheduler.runPlan(area, now)

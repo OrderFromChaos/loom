@@ -163,6 +163,7 @@ def _parseAreas(table: Mapping[str, object]) -> dict[Area, AreaConfig]:
             color=parseColor(area_table.get('color'), section),
             finished=finished,
             hidden=hidden,
+            auto_spawn=values.enforceBool(area_table.get('auto_spawn', True), f'[{section}] auto_spawn'),
         )
 
     if all(settings.finished is not None for settings in areas.values()):

@@ -1,5 +1,6 @@
 # Run `loom serve` from login on, at 127.0.0.1 on the [web] port of loom.toml. The due recurring copies are
-# spawned every `_HOUSEKEEPING_SECONDS` of loom/web/server.py, whether or not a page is open.
+# spawned every `_HOUSEKEEPING_SECONDS` of loom/web/server.py, whether or not a page is open. An area with
+# `auto_spawn = false` doesn't get the copies.
 #
 # Install once:      systemctl --user link "$PWD/deploy/loom.service"
 #                    systemctl --user enable --now loom

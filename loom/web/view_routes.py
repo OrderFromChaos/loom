@@ -72,7 +72,7 @@ def handleCalendarPage(request: Request) -> Response:
 
 
 def refreshArea(area: Area, now: datetime) -> None:
-    if recurring.spawnDueCopies(area, now):
+    if config.CONFIG.areas[area].auto_spawn and recurring.spawnDueCopies(area, now):
         scheduler.runPlan(area, now)
 
 

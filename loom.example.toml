@@ -23,11 +23,13 @@ windows = ["Mon-Fri 09:00-17:00"]
 color = "#58a6ff"
 order = 1
 
-# A hidden area is off the switcher, and the + menu links to the area.
+# loom leaves a hidden area out of the area switcher. The + menu has a link to the area.
+# git tracks data/demo. loom doesn't spawn the due recurring copies of an area with auto_spawn = false.
 [areas.demo]
 windows = ["Mon-Sun 09:00-21:00"]
 color = "#8957e5"
 hidden = true
+auto_spawn = false
 
 # Color presets that a task can be set to in the task's edit panel. Recoloring a preset recolors those tasks. A task
 # set to a name missing from [palette] gets the color of the first matching category rule, or the area color.

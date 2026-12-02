@@ -38,6 +38,7 @@ from loom.vocabulary import (
     WeekdayCadence,
     YearlyCadence,
 )
+from loom.web import view_routes
 
 
 def testCreationOnAnchorDayOwesThatDay() -> None:
@@ -218,6 +219,21 @@ def testAFixedRhythmStacksAndDoesNotDriftWhenLate(scratch_store: Store) -> None:
     assert recurring.spawnDueCopies(Area('demo'), _computeLocalNoon(date(2026, 9, 28))) == 1
     # the occurrences are 9/24 and 9/28, and each deadline is `deadline_after_days` later
     assert _listOpenCopyDeadlines(scratch_store, template.id) == [date(2026, 9, 26), date(2026, 9, 30)]
+
+
+def testRefreshSpawnsOnlyInAnAreaWithAutoSpawn(scratch_store: Store) -> None:
+    """In loom.example.toml, only the demo area has `auto_spawn = false`."""
+    now = _computeLocalNoon(date(2026, 9, 20))
+    template = _buildTemplate(frozenset(), now, None, every_days=14)
+    work_store = store.openStore(Area('work'))
+    for area_store in (scratch_store, work_store):
+        area_store.saveTemplates({template.id: template})
+
+    view_routes.refreshArea(Area('demo'), now)
+    view_routes.refreshArea(Area('work'), now)
+    assert scratch_store.loadTasks() == {}
+    assert scratch_store.loadPlan() is None
+    assert [task.copy_of for task in work_store.loadTasks().values()] == [template.id]
 
 
 def _listOpenCopyDeadlines(area_store: Store, template_id: RecurringId) -> list[date]:

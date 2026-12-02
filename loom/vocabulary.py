@@ -319,6 +319,7 @@ class AreaConfig:
     color: Color
     finished: date | None
     hidden: bool
+    auto_spawn: bool
 
 
 @dataclass(frozen=True)

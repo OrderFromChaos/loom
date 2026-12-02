@@ -90,6 +90,15 @@ def testHiddenParsesAndMustBeABool(scratch_config: Path) -> None:
         config.parseConfig(scratch_config)
 
 
+def testAutoSpawnDefaultsToTrueAndMustBeABool(scratch_config: Path) -> None:
+    scratch_config.write_text(_TWO_AREAS.replace('color = "#e3b341"', 'color = "#e3b341"\nauto_spawn = false'))
+    assert not config.parseConfig(scratch_config).areas[Area('zed')].auto_spawn
+    assert config.parseConfig(scratch_config).areas[Area('work')].auto_spawn
+    scratch_config.write_text(_TWO_AREAS.replace('color = "#e3b341"', 'color = "#e3b341"\nauto_spawn = "no"'))
+    with pytest.raises(ConfigError, match=r'\[areas\.zed\] auto_spawn'):
+        config.parseConfig(scratch_config)
+
+
 def testAreaOrderNumbersTheSwitcherAndSkipsHidden(scratch_config: Path) -> None:
     """`saveAreaOrder()` deletes the `order` key of the hidden `demo` area."""
     hidden_demo = '\n[areas.demo]\nwindows = ["Mon-Sun 09:00-21:00"]\ncolor = "#8957e5"\nhidden = true\norder = 9\n'
