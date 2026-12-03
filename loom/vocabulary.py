@@ -24,6 +24,7 @@ StepId = NewType('StepId', str)
 Color = NewType('Color', str)
 Category = NewType('Category', str)
 Area = NewType('Area', str)
+FoldKey = NewType('FoldKey', str)  # `tasks_page` renders the key as the data-fold attribute of a fold
 
 # fmt: off
 MONTH_NAMES = ('Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec')

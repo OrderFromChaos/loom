@@ -50,6 +50,7 @@ class Request:
     query: Mapping[str, str]
     form: Mapping[str, str]
     home_area: Area  # this area is the `--area` of `loom serve`
+    htmx: bool  # the request has the HX-Request header of htmx
 
 
 @dataclass(frozen=True)
@@ -59,6 +60,7 @@ class Response:
     content_type: str
     location: str | None
     restart: bool = False  # when True, the server re-executes itself after the response is sent
+    headers: tuple[tuple[str, str], ...] = ()
 
 
 RouteHandler = Callable[[Request], Response]

@@ -25,6 +25,21 @@ def buildRedirect(location: str) -> Response:
     return Response(status=HTTPStatus.SEE_OTHER, body='', content_type=_HTML_CONTENT_TYPE, location=location)
 
 
+def buildNoContent() -> Response:
+    return Response(status=HTTPStatus.NO_CONTENT, body='', content_type=_HTML_CONTENT_TYPE, location=None)
+
+
+def buildReload() -> Response:
+    """Return a response that makes htmx load the page again."""
+    return Response(
+        status=HTTPStatus.OK,
+        body='',
+        content_type=_HTML_CONTENT_TYPE,
+        location=None,
+        headers=(('HX-Refresh', 'true'),),
+    )
+
+
 def buildErrorPage(status: HTTPStatus, heading: str, message: str) -> Response:
     body = (
         f'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>loom: {status.value}</title>'

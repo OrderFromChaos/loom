@@ -12,6 +12,8 @@
   document.addEventListener('submit', (event) => {
     const scroller = document.querySelector('.week-scroll');
     const form = event.target instanceof HTMLFormElement ? event.target : null;
+    // htmx posts a form with hx-post without a page load, so restore.js would restore the saved scroll on a later load
+    if (form && form.hasAttribute('hx-post')) return;
     sessionStorage.setItem(KEY, JSON.stringify({
       path: here,
       y: window.scrollY,

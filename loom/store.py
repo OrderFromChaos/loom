@@ -20,6 +20,9 @@ A save raises StoreConflictError when the file changed on disk after the Store l
 made by hand or by an LLM while the server runs isn't overwritten.
 
 An append to a .jsonl file isn't atomic, and doesn't check for a conflict.
+
+The records of goals.json, tasks.json, recurring.json, and recurring_steps.json are parsed once for each mtime of the
+file, and later loads of the same mtime return the parsed records.
 """
 
 from __future__ import annotations
@@ -29,9 +32,10 @@ import logging
 import os
 import secrets
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import TypeVar
+from typing import TypeVar, cast
 
 from loom import cadence, config, values
 from loom.vocabulary import (
@@ -46,6 +50,7 @@ from loom.vocabulary import (
     EventKind,
     EventSource,
     FixedEvent,
+    FoldKey,
     Goal,
     GoalId,
     IntervalCadence,
@@ -82,11 +87,13 @@ _PLAN_FILE = 'plan.json'
 _HISTORY_FILE = 'plan_history.jsonl'
 _EVENTS_FILE = 'events.jsonl'
 _PREFERENCES_FILE = 'preferences.json'
+_FOLDS_FILE = 'folds.json'
 _FORMAT_VERSION = 1
 
 LOG = logging.getLogger('loom')
 
 _DEFAULT_PREFERENCES = Preferences(order=TaskOrder.DEADLINE)
+_RECORD_CACHE: dict[Path, _ParsedRecords] = {}
 
 
 def openStore(area: Area) -> Store:
@@ -222,6 +229,33 @@ class Store:
     def savePreferences(self, preferences: Preferences) -> None:
         self._saveJson(_PREFERENCES_FILE, {'order': preferences.order.value})
 
+    def loadFolds(self) -> dict[FoldKey, bool]:
+        """Return the open state of each fold that the user opened or closed on the tasks page. Return an empty dict
+        when folds.json doesn't exist.
+
+        Raises:
+            StoreError: the file can't be read or parsed, or a state isn't a bool.
+        """
+        raw = self._loadJson(_FOLDS_FILE)
+        if raw is None:
+            return {}
+        records = raw.get('folds')
+        if not isinstance(records, dict) or not all(isinstance(state, bool) for state in records.values()):
+            raise _reject(self.area_directory / _FOLDS_FILE, '"folds" must be an object of true or false values')
+        return {FoldKey(key): state for key, state in records.items()}
+
+    def saveFolds(self, folds: Mapping[FoldKey, bool]) -> None:
+        self._saveJson(_FOLDS_FILE, {'folds': dict(folds)})
+
+    def computeVersion(self) -> str:
+        """Return a value that changes on each write to a file of the tasks page, other than folds.json."""
+        VERSIONED_FILES = (_TASKS_FILE, _GOALS_FILE, _PLAN_FILE, _PREFERENCES_FILE)
+        stamps = []
+        for file_name in VERSIONED_FILES:
+            data_path = self.area_directory / file_name
+            stamps.append(str(data_path.stat().st_mtime_ns) if data_path.is_file() else '-')
+        return '.'.join(stamps)
+
     def loadPlanHistory(self) -> tuple[PlanBlock, ...]:
         return self._loadJsonl(_HISTORY_FILE, _parseBlock)
 
@@ -250,14 +284,25 @@ class Store:
         key: str,
         parse_record: Callable[[str, object, Path], _T],
     ) -> tuple[_T, ...]:
+        global _RECORD_CACHE
+        data_path = self.area_directory / file_name
+        cached = _RECORD_CACHE.get(data_path)
+        if cached is not None and data_path.is_file() and data_path.stat().st_mtime_ns == cached.mtime_ns:
+            self._mtimes[file_name] = cached.mtime_ns
+            # the cache has the records of one file, and each file has one record type
+            return cast(tuple[_T, ...], cached.records)
+
         raw = self._loadJson(file_name)
         if raw is None:
             return ()
-        data_path = self.area_directory / file_name
         records = raw.get(key)
         if not isinstance(records, dict):
             raise _reject(data_path, f'"{key}" must be an object of id-keyed records')
-        return tuple(parse_record(raw_id, raw_record, data_path) for raw_id, raw_record in records.items())
+        parsed = tuple(parse_record(raw_id, raw_record, data_path) for raw_id, raw_record in records.items())
+        mtime_ns = self._mtimes[file_name]
+        if mtime_ns is not None:
+            _RECORD_CACHE[data_path] = _ParsedRecords(mtime_ns=mtime_ns, records=parsed)
+        return parsed
 
     def _loadJson(self, file_name: str) -> dict[str, object] | None:
         data_path = self.area_directory / file_name
@@ -695,6 +740,12 @@ def _rejectConflict(data_path: Path) -> StoreConflictError:
 
 
 ### vocabulary #########################################################################
+
+
+@dataclass(frozen=True)
+class _ParsedRecords:
+    mtime_ns: int
+    records: tuple[object, ...]
 
 
 _T = TypeVar('_T')

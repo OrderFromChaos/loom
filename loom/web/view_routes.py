@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, date, datetime, timedelta
 from http import HTTPStatus
 from pathlib import Path
+from typing import Protocol
 
 from loom import config, recurring, scheduler, store, triage
 from loom.vocabulary import Area, TaskId
@@ -29,6 +30,7 @@ _STATIC_FILES = {
     'pickers.js': 'text/javascript; charset=utf-8',
     'areas.js': 'text/javascript; charset=utf-8',
     'restore.js': 'text/javascript; charset=utf-8',
+    'htmx.min.js': 'text/javascript; charset=utf-8',
 }
 
 
@@ -94,22 +96,44 @@ def handleTasksPage(request: Request) -> Response:
     """
     area = request_fields.readArea(request)
     refreshArea(area, datetime.now(UTC))
-    area_store = store.openStore(area)
-    tasks = area_store.loadTasks()
+    view = tasks_page.readTasksView(area, store.openStore(area))
+    return responses.buildHtmlResponse(tasks_page.renderTasksPage(view, tasks_page.readPagePlace(request.query)))
 
-    plan = area_store.loadPlan()
-    root = request.query.get('root')
-    focus = request.query.get('focus')
-    body = tasks_page.renderTasksPage(
-        area,
-        tasks=tasks,
-        goals=area_store.loadGoals(),
-        root=TaskId(root) if root else None,
-        focus=TaskId(focus) if focus else None,
-        order=area_store.loadPreferences().order,
-        at_risk=frozenset(plan.at_risk) if plan is not None else frozenset(),
-    )
-    return responses.buildHtmlResponse(body)
+
+def handleTaskPanel(request: Request) -> Response:
+    return _respondWithPart(request, lambda view, place: tasks_page.renderTaskPanel(view, place, _readTaskId(request)))
+
+
+def handleChildAdder(request: Request) -> Response:
+    return _respondWithPart(request, lambda view, place: tasks_page.renderChildAdder(view, place, _readTaskId(request)))
+
+
+def handleFoldBody(request: Request) -> Response:
+    """
+    Raises:
+        FormError: the key is malformed, or the page doesn't have the fold.
+    """
+    key = request_fields.readFoldKey(request.query)
+    return _respondWithPart(request, lambda view, place: tasks_page.renderFoldBody(view, place, key))
+
+
+def _respondWithPart(request: Request, render: _PartRenderer) -> Response:
+    """
+    Raises:
+        FormError: `render` returned None.
+        StoreError: a data file of this area is unreadable or malformed.
+    """
+    area = request_fields.readArea(request)
+    view = tasks_page.readTasksView(area, store.openStore(area))
+    place = tasks_page.readPagePlace(request_fields.readPathQuery(request_fields.readPagePath(request, area)))
+    part = render(view, place)
+    if part is None:
+        raise FormError(f'{request.match.group(0)} names a task or a fold that the tasks page does not have')
+    return responses.buildHtmlResponse(part)
+
+
+def _readTaskId(request: Request) -> TaskId:
+    return TaskId(request.match.group('id'))
 
 
 def handleDeadlinesPage(request: Request) -> Response:
@@ -152,3 +176,10 @@ def handleSettingsPage(request: Request) -> Response:
     return responses.buildHtmlResponse(
         settings_page.renderSettingsPage(request_fields.readArea(request), saved='saved' in request.query),
     )
+
+
+### vocabulary #########################################################################
+
+
+class _PartRenderer(Protocol):
+    def __call__(self, view: tasks_page.TasksView, place: tasks_page.PagePlace) -> str | None: ...

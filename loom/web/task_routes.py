@@ -7,8 +7,8 @@ from dataclasses import replace
 from datetime import UTC, datetime, time
 
 from loom import config, scheduler, store
-from loom.vocabulary import Category, GoalId, Priority, Status, Task, TaskId, TaskOrder
-from loom.web import request_fields, responses
+from loom.vocabulary import Area, Category, GoalId, Priority, Status, Task, TaskId, TaskOrder
+from loom.web import request_fields, responses, tasks_page
 from loom.web.web_vocabulary import FormError, Request, Response
 
 
@@ -19,6 +19,7 @@ def handleAddTask(request: Request) -> Response:
     """
     area = request_fields.readArea(request)
     area_store = store.openStore(area)
+    before = _readViewBeforeChange(request, area, area_store)
     tasks = area_store.loadTasks()
 
     raw_parent = request.form.get('parent', '')
@@ -46,16 +47,17 @@ def handleAddTask(request: Request) -> Response:
     tasks[task.id] = task
     area_store.saveTasks(tasks)
     scheduler.runPlan(area, now)
-    return responses.buildReturnRedirect(request, area)
+    return _respondToChange(request, area, before)
 
 
 def handleToggleOrder(request: Request) -> Response:
     area = request_fields.readArea(request)
     area_store = store.openStore(area)
+    before = _readViewBeforeChange(request, area, area_store)
     preferences = area_store.loadPreferences()
     area_store.savePreferences(replace(preferences, order=_flipTaskOrder(preferences.order)))
     scheduler.runPlan(area, datetime.now(UTC))
-    return responses.buildReturnRedirect(request, area)
+    return _respondToChange(request, area, before)
 
 
 def _flipTaskOrder(order: TaskOrder) -> TaskOrder:
@@ -77,12 +79,34 @@ def _handleTaskChange(request: Request, change: Callable[[Task], Task]) -> Respo
     """
     area = request_fields.readArea(request)
     area_store = store.openStore(area)
+    before = _readViewBeforeChange(request, area, area_store)
     tasks = area_store.loadTasks()
     task = request_fields.findRecord(tasks, TaskId(request.match.group('id')), 'task')
     tasks[task.id] = change(task)
     area_store.saveTasks(tasks)
     scheduler.runPlan(area, datetime.now(UTC))
-    return responses.buildReturnRedirect(request, area)
+    return _respondToChange(request, area, before)
+
+
+def _readViewBeforeChange(request: Request, area: Area, area_store: store.Store) -> tasks_page.TasksView | None:
+    return tasks_page.readTasksView(area, area_store) if request.htmx else None
+
+
+def _respondToChange(request: Request, area: Area, before: tasks_page.TasksView | None) -> Response:
+    """
+    Raises:
+        StoreError: a data file of the area can't be read or parsed.
+    """
+    if before is None:
+        return responses.buildReturnRedirect(request, area)
+
+    after = tasks_page.readTasksView(area, store.openStore(area))
+    place = tasks_page.readPagePlace(request_fields.readPathQuery(request_fields.readReturnTarget(request, area)))
+    # a different version means that the page shows data older than `before`, so a patch from `before` would be wrong
+    if request.form.get('version') != before.version:
+        return responses.buildReload()
+    patch = tasks_page.renderTaskChanges(before, after, place)
+    return responses.buildReload() if patch is None else responses.buildHtmlResponse(patch)
 
 
 def _applyTaskEditForm(form: Mapping[str, str], task: Task) -> Task:
@@ -169,6 +193,7 @@ def handleDeleteTask(request: Request) -> Response:
     """
     area = request_fields.readArea(request)
     area_store = store.openStore(area)
+    before = _readViewBeforeChange(request, area, area_store)
     tasks = area_store.loadTasks()
     task = request_fields.findRecord(tasks, TaskId(request.match.group('id')), 'task')
 
@@ -184,12 +209,13 @@ def handleDeleteTask(request: Request) -> Response:
             )
     area_store.saveTasks(tasks)
     scheduler.runPlan(area, datetime.now(UTC))
-    return responses.buildReturnRedirect(request, area)
+    return _respondToChange(request, area, before)
 
 
 def handleAddDependency(request: Request) -> Response:
     area = request_fields.readArea(request)
     area_store = store.openStore(area)
+    before = _readViewBeforeChange(request, area, area_store)
     tasks = area_store.loadTasks()
     task = request_fields.findRecord(tasks, TaskId(request.match.group('id')), 'task')
 
@@ -203,7 +229,7 @@ def handleAddDependency(request: Request) -> Response:
         tasks[task.id] = replace(task, blocked_by=(*task.blocked_by, dependency))
         area_store.saveTasks(tasks)
         scheduler.runPlan(area, datetime.now(UTC))
-    return responses.buildReturnRedirect(request, area)
+    return _respondToChange(request, area, before)
 
 
 def handleRemoveDependency(request: Request) -> Response:
@@ -218,3 +244,20 @@ def handleReschedule(request: Request) -> Response:
     area = request_fields.readArea(request)
     scheduler.runPlan(area, datetime.now(UTC))
     return responses.buildReturnRedirect(request, area)
+
+
+def handleSaveFold(request: Request) -> Response:
+    """Save the open state of one fold of the tasks page, and drop the state of each fold whose task or goal doesn't
+    exist.
+
+    Raises:
+        FormError: the key is absent or malformed.
+    """
+    area = request_fields.readArea(request)
+    area_store = store.openStore(area)
+    folds = area_store.loadFolds()
+    folds[request_fields.readFoldKey(request.form)] = request.form.get('open') == '1'
+    tasks = area_store.loadTasks()
+    goals = area_store.loadGoals()
+    area_store.saveFolds({key: state for key, state in folds.items() if tasks_page.foldTargetExists(key, tasks, goals)})
+    return responses.buildNoContent()

@@ -5,6 +5,7 @@ Pass every interpolated value through `escapeHtml()`.
 
 from __future__ import annotations
 
+import functools
 import html
 from collections.abc import Iterable, Mapping, Sequence
 
@@ -43,6 +44,8 @@ def renderPage(
   setTimeout(() => document.documentElement.classList.remove('restoring'), 1000);
 </script>
 <link rel="stylesheet" href="/static/style.css">
+<meta name="htmx-config" content='{{"defaultSettleDelay": 0}}'>
+<script src="/static/htmx.min.js" defer></script>
 <script src="/static/calendar.js" defer></script>
 <script src="/static/tree.js" defer></script>
 <script src="/static/pickers.js" defer></script>
@@ -71,6 +74,8 @@ def renderPage(
 """
 
 
+# `renderTasksPage()` escapes the same paths, labels, and titles once for each row
+@functools.lru_cache(maxsize=8192)
 def escapeHtml(raw_text: str) -> str:
     return html.escape(raw_text, quote=True)
 
@@ -137,6 +142,7 @@ def renderPostButton(
     return_to: str | None = None,
     title: str | None = None,
     hidden_fields: Sequence[tuple[str, str]] = (),
+    htmx: bool = False,
 ) -> str:
     fields = ''
     if return_to is not None:
@@ -146,9 +152,14 @@ def renderPostButton(
     title_attribute = f' title="{escapeHtml(title)}"' if title is not None else ''
 
     return (
-        f'<form method="post" action="{escapeHtml(action)}" class="{escapeHtml(form_class)}">{fields}'
+        f'<form method="post" action="{escapeHtml(action)}"{renderHtmxPost(action) if htmx else ""} '
+        f'class="{escapeHtml(form_class)}">{fields}'
         f'<button class="{escapeHtml(button_class)}"{title_attribute}>{escapeHtml(label)}</button></form>'
     )
+
+
+def renderHtmxPost(action: str) -> str:
+    return f' hx-post="{escapeHtml(action)}"'
 
 
 def renderOptions(choices: Iterable[tuple[str, str]], selected_value: str | None) -> str:

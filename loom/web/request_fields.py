@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from datetime import date, time
 from enum import Enum
 from typing import TypeVar
+from urllib.parse import parse_qsl, urlsplit
 
 from loom import values
-from loom.vocabulary import Area
+from loom.vocabulary import Area, FoldKey
 from loom.web.web_vocabulary import FormError, Request
 
 
@@ -24,11 +26,40 @@ def findRecord(records: Mapping[_K, _V], record_id: _K, noun: str) -> _V:
 
 
 def readReturnTarget(request: Request, area: Area) -> str:
-    target = request.form.get('return_to', '')
-    # a target that starts with '//' is a URL on another host. Accept only a path on this host
-    if target.startswith('/') and not target.startswith('//'):
-        return target
+    return enforceLocalPath(request.form.get('return_to', ''), area)
+
+
+def readPagePath(request: Request, area: Area) -> str:
+    return enforceLocalPath(request.query.get('here', ''), area)
+
+
+def enforceLocalPath(raw_target: str, area: Area) -> str:
+    """Return `raw_target` when `raw_target` is a path on this host, otherwise the calendar path of the area."""
+    # a target that starts with '//' is a URL on another host
+    if raw_target.startswith('/') and not raw_target.startswith('//'):
+        return raw_target
     return f'/{area}/calendar'
+
+
+def readPathQuery(path: str) -> dict[str, str]:
+    return dict(parse_qsl(urlsplit(path).query))
+
+
+def readFoldKey(fields: Mapping[str, str]) -> FoldKey:
+    """
+    Raises:
+        FormError: the key is absent, or has a character outside the set `[a-z0-9_-]`.
+    """
+    # matches:
+    # `goal-g_shipdemo`
+    # `auto-fin-t_demoscpt`
+    # rejects:
+    # `Goal Ship`
+    FOLD_KEY = re.compile(r'[a-z0-9_-]{1,80}')
+    raw_key = readFormText(fields, 'key')
+    if FOLD_KEY.fullmatch(raw_key) is None:
+        raise FormError(f'key: {raw_key!r} is not a fold key (expected a form such as "goal-g_shipdemo")')
+    return FoldKey(raw_key)
 
 
 def readFormOptionalPositiveInt(form: Mapping[str, str], key: str) -> int | None:

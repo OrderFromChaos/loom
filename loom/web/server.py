@@ -91,7 +91,8 @@ def _dispatch(handler: _Handler, method: HTTPMethod) -> None:
             continue
         if 'area' in matched.groupdict() and matched['area'] not in config.CONFIG.areas:
             continue
-        request = Request(match=matched, query=query, form=form, home_area=_HOME_AREA)
+        htmx = handler.headers.get('HX-Request') == 'true'
+        request = Request(match=matched, query=query, form=form, home_area=_HOME_AREA, htmx=htmx)
         with _REQUEST_LOCK:
             try:
                 response = route_handler(request)
@@ -128,6 +129,8 @@ def _send(handler: _Handler, response: Response) -> None:
     if response.location is not None:
         handler.send_header('Location', response.location)
     handler.send_header('Content-Type', response.content_type)
+    for name, value in response.headers:
+        handler.send_header(name, value)
     handler.send_header('Content-Length', str(len(payload)))
     handler.end_headers()
     handler.wfile.write(payload)
@@ -140,6 +143,10 @@ _ROUTES: tuple[_Route, ...] = (
     (HTTPMethod.GET, re.compile(r'^/static/(?P<name>[a-z_.]+)$'), view_routes.handleStatic),
     (HTTPMethod.GET, re.compile(f'^/{_AREA}/calendar$'), view_routes.handleCalendarPage),
     (HTTPMethod.GET, re.compile(f'^/{_AREA}/tasks$'), view_routes.handleTasksPage),
+    (HTTPMethod.GET, re.compile(f'^/{_AREA}/tasks/fold$'), view_routes.handleFoldBody),
+    (HTTPMethod.GET, re.compile(f'^/{_AREA}/tasks/{_ID}/panel$'), view_routes.handleTaskPanel),
+    (HTTPMethod.GET, re.compile(f'^/{_AREA}/tasks/{_ID}/adder$'), view_routes.handleChildAdder),
+    (HTTPMethod.POST, re.compile(f'^/{_AREA}/folds$'), task_routes.handleSaveFold),
     (HTTPMethod.GET, re.compile(f'^/{_AREA}/deadlines$'), view_routes.handleDeadlinesPage),
     (HTTPMethod.GET, re.compile(f'^/{_AREA}/achievements$'), view_routes.handleAchievementsPage),
     (HTTPMethod.GET, re.compile(f'^/{_AREA}/recurring$'), view_routes.handleRecurringPage),

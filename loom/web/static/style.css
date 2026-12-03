@@ -215,7 +215,6 @@ details.goal > .goal-edit-state:checked ~ .edit-panel { display: block; }
 .next-form input[type='date'] {
   padding: 0 0.2rem; font-size: 0.68rem; border: none; background: transparent; color: var(--text);
 }
-.lane-divider { border: none; border-top: 1px solid var(--line); margin: 0.35rem 0; }
 h2.done { text-decoration: line-through; color: var(--muted); }
 .finished-goals > summary { cursor: pointer; color: var(--muted); }
 .starving { color: #d29922; font-size: 0.8rem; font-weight: 400; }
@@ -247,10 +246,22 @@ details.task[open] > summary > .sub-count { display: none; }
    children */
 details.task > .panel { display: none; margin: 0.2rem 0 0.25rem var(--tick-inset); }
 details.task > .child-adder { margin-left: calc(var(--child-inset) + var(--tick-inset)); }
-details.goal > .add-form { margin-left: var(--tick-inset); }
+details.goal > .goal-body > .add-form { margin-left: var(--tick-inset); }
 details.task > .edit-state:checked ~ .edit-panel { display: block; }
 details.task > .add-state:checked ~ .child-adder { display: block; }
+/* a panel of the tasks page loads on a click of the row's button, and the button empties the panel again */
+details.task > .lazy-panel:not(:empty) { display: block; }
+button.row-toggle { background: none; font-family: inherit; }
 .children:empty { display: none; }
+/* the tasks page renders the notes slot, the row list, and the finished fold of each open task, and each can be
+   empty */
+.children:not(:has(> .notes-slot > .notes, > .rows > details, > .finished-tasks > summary > .fin-count:not([data-count='0'])))
+{ display: none; }
+.finished-tasks:has(> summary > .fin-count[data-count='0']) { display: none; }
+.auto-group:has(> summary > .auto-count[data-count='0']) { display: none; }
+.auto-lane:not(:empty) ~ .auto-lane:not(:empty) {
+  border-top: 1px solid var(--line); margin-top: 0.35rem; padding-top: 0.35rem;
+}
 .title.done { text-decoration: line-through; color: var(--muted); }
 .title.focused { outline: 2px solid var(--accent); border-radius: 4px; padding: 0 0.2rem; }
 .children {
